@@ -551,3 +551,29 @@ def test_real_packs_keep_their_limits() -> None:
     ):
         with pytest.raises(vol.Invalid):
             ITEM_SCHEMA(wrong)
+
+
+def test_shaped_stair_round_trips() -> None:
+    base = {"id": "s1", "type": "stairs", "x": 1, "z": 2, "rotation": 90, "w": 2.0, "d": 2.2, "h": 2.8, "variant": None}
+    stair = {
+        "shape": "l",
+        "turn": "right",
+        "build": "stringer",
+        "risers": False,
+        "steps": 15,
+        "run_width": 0.95,
+        "down": False,
+        "rail": "both",
+        "opening": "full",
+    }
+    parsed = FURNITURE_SCHEMA({**base, "stair": stair})
+    assert parsed["stair"] == stair
+    assert FURNITURE_SCHEMA({**base, "stair": None})["stair"] is None
+
+
+def test_shaped_stair_rejects_unknown_shapes() -> None:
+    base = {"id": "s1", "type": "stairs", "x": 0, "z": 0, "rotation": 0, "w": 1, "d": 3, "h": 2.8, "variant": None}
+    with pytest.raises(vol.Invalid):
+        FURNITURE_SCHEMA({**base, "stair": {"shape": "zigzag"}})
+    with pytest.raises(vol.Invalid):
+        FURNITURE_SCHEMA({**base, "stair": {"steps": 1}})
