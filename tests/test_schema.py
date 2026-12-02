@@ -386,6 +386,19 @@ def test_door_keeps_its_opening_angle() -> None:
         OPENING_SCHEMA({**door, "open_angle": 200})
 
 
+def test_opening_keeps_its_open_pct() -> None:
+    """Sensorless openings store a visual open percentage (0..100, None = legacy default)."""
+    door = {"id": "o1", "room_id": "r1", "edge": 0, "offset": 1, "type": "door", "width": 0.9, "sill": 0, "height": 2.0}
+    assert OPENING_SCHEMA(door)["open_pct"] is None
+    assert OPENING_SCHEMA({**door, "open_pct": 0})["open_pct"] == 0
+    assert OPENING_SCHEMA({**door, "open_pct": 75})["open_pct"] == 75
+    assert OPENING_SCHEMA({**door, "open_pct": None})["open_pct"] is None
+    with pytest.raises(vol.Invalid):
+        OPENING_SCHEMA({**door, "open_pct": -1})
+    with pytest.raises(vol.Invalid):
+        OPENING_SCHEMA({**door, "open_pct": 101})
+
+
 def test_fence_gates() -> None:
     """A fence keeps its gates (#818) and refuses wrong ones."""
     fence = {"id": "f", "type": "fence", "points": [[0, 0], [10, 0], [10, 6], [0, 6]]}

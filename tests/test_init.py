@@ -185,6 +185,7 @@ async def test_opening_fields_get_defaults(hass: HomeAssistant, hass_ws_client) 
         "well_depth": None,
         "shut": False,
         "open_angle": None,
+        "open_pct": None,
         "wall": None,
         "mark": None,
         "confirm": False,
