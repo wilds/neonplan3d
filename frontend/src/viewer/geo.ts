@@ -373,7 +373,7 @@ export function pushLyingCyl(buf: GeoBuffer, at: (along: number, across: number)
 export function pushPrism(
   buf: GeoBuffer,
   poly: Vec2[],
-  y0: number,
+  y0: number | ((x: number, z: number) => number),
   y1: number | ((x: number, z: number) => number),
   side: number,
   top: number,
@@ -394,10 +394,10 @@ export function pushPrism(
     sideColor?: (a: Vec2, b: Vec2, nx: number, nz: number) => number | null;
   } = {},
 ): void {
-  // a top that follows a height function (a wall ending under a roof slope): planar for a wall piece
-  // within one roof plane, so the top quad and the vertical sides stay flat
-  const topY = typeof y1 === "number" ? () => y1 : (p: Vec2) => Math.max(y0 + 0.002, y1(p[0], p[1]));
-  const aoFrom = opts.aoFrom ?? y0;
+  // a top or bottom that follows a height function: planar per polygon face within one slope
+  const botY = typeof y0 === "number" ? () => y0 : (p: Vec2) => y0(p[0], p[1]);
+  const topY = typeof y1 === "number" ? () => y1 : (p: Vec2) => Math.max(botY(p) + 0.002, y1(p[0], p[1]));
+  const aoFrom = opts.aoFrom ?? (typeof y0 === "number" ? y0 : 0);
   const fold = opts.fold ?? ALWAYS;
   const k = (y: number) => 0.5 + 0.5 * Math.min(1, Math.max(0, (y - aoFrom) / 1.6));
   // holes (an area with a patch cut out): their rings run clockwise so the inner sides face the hole
@@ -420,7 +420,7 @@ export function pushPrism(
       const a = all[i];
       const b = all[j];
       const c = all[l];
-      buf.tri([a[0], y0, a[1]], [b[0], y0, b[1]], [c[0], y0, c[1]], botC, botC, botC, undefined, fold);
+      buf.tri([a[0], botY(a), a[1]], [b[0], botY(b), b[1]], [c[0], botY(c), c[1]], botC, botC, botC, undefined, fold);
     }
   }
   for (const ring of [poly, ...holes]) {
@@ -435,27 +435,31 @@ export function pushPrism(
       if (l < 1e-6 || opts.skipSide?.(a, b)) continue;
       const facing = ((dz / l) * LIGHT[0] - (dx / l) * LIGHT[1] + 1) / 2;
       const dir = 0.8 + 0.28 * facing;
+      const ua = botY(a);
+      const ub = botY(b);
       const ya = topY(a);
       const yb = topY(b);
       const own = opts.sideColor ? opts.sideColor(a, b, (ccw ? dz : -dz) / l, (ccw ? -dx : dx) / l) : null;
       const col = own ?? side;
-      const face = (u: number, va: number, vb: number) => {
-        const lo = shade(col, k(u) * dir);
+      const face = (b0: number, b1: number, va: number, vb: number) => {
+        const loA = shade(col, k(b0) * dir);
+        const loB = shade(col, k(b1) * dir);
         const hiA = shade(col, k(va) * dir);
         const hiB = shade(col, k(vb) * dir);
-        buf.tri([a[0], u, a[1]], [a[0], va, a[1]], [b[0], vb, b[1]], lo, hiA, hiB, undefined, fold);
-        buf.tri([a[0], u, a[1]], [b[0], vb, b[1]], [b[0], u, b[1]], lo, hiB, lo, undefined, fold);
+        buf.tri([a[0], b0, a[1]], [a[0], va, a[1]], [b[0], vb, b[1]], loA, hiA, hiB, undefined, fold);
+        buf.tri([a[0], b0, a[1]], [b[0], vb, b[1]], [b[0], b1, b[1]], loA, hiB, loB, undefined, fold);
       };
       const bands = opts.sideBands?.(a, b);
       if (!bands) {
-        face(y0, ya, yb);
+        face(ua, ub, ya, yb);
         continue;
       }
       for (const [u0, v] of bands) {
-        const u = Math.max(u0, y0);
-        const va = Math.max(u, Math.min(v, ya));
-        const vb = Math.max(u, Math.min(v, yb));
-        if (Math.max(va, vb) - u > 1e-4) face(u, va, vb);
+        const b0 = Math.max(u0, ua);
+        const b1 = Math.max(u0, ub);
+        const va = Math.max(b0, Math.min(v, ya));
+        const vb = Math.max(b1, Math.min(v, yb));
+        if (Math.max(va - b0, vb - b1) > 1e-4) face(b0, b1, va, vb);
       }
     }
   }

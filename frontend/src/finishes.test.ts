@@ -47,6 +47,8 @@ test("finishes: a lamp's glowing parts bring no row, its body does", () => {
 
 test("finishes: built-in worktops take the wood finish, and every role has swatches", () => {
   assert.deepEqual(finishRolesOf("worktop", null), ["wood"]);
+  assert.deepEqual(finishRolesOf("stairs", null), ["wood", "body"]);
+  assert.deepEqual(finishRolesOf("stairs_u", null), ["wood", "body"]);
   assert.deepEqual(finishRolesOf("kitchen", null), ["wood", "front", "body"]);
   assert.deepEqual(finishRolesOf("island", null), ["wood", "front", "body"]);
   assert.deepEqual(finishRolesOf("wardrobe", null), ["front", "body"]);

@@ -14,7 +14,7 @@ import { placeWallPlate } from "../geometry/walls.ts";
 import { buildEarth } from "./earth.ts";
 import { clampIntoRoom } from "../geometry/snap.ts";
 import { activeSections, dormerRise, roofRider, roofUnderAt, sectionAbove, sectionCutsBelow } from "../roof-sections.ts";
-import { buildFloorGeometry, SLAB, stairHoleParts, type FloorGeometry } from "./build.ts";
+import { buildBelowStairs, buildFloorGeometry, SLAB, stairHoleParts, type FloorGeometry } from "./build.ts";
 import { OrbitControls, type OrbitView } from "./controls.ts";
 import { makeFoldable, type FoldMasks } from "./fold.ts";
 import { CameraProjections, PROJECTION_LAYER, type ProjectionSurface, type ProjectorPose } from "./projection.ts";
@@ -544,6 +544,7 @@ interface FloorView {
   glassTris: { id: string; start: number; end: number }[];
   blindTris: { id: string; start: number; end: number }[];
   wallMesh: Mesh;
+  belowStairGroup?: Group;
   screenMesh: Mesh;
   screenSig: string;
   /** Klang & Kino: rings around playing speakers and lines between grouped ones (made when first needed). */
@@ -3545,6 +3546,12 @@ export class FloorplanViewer {
       // glass walls are drawn after everything opaque in the room, so doors and furniture show through
       const glassWalls = new Mesh(geo.walls, materials.glassWall);
       const wallMesh = new Mesh(geo.walls, materials.wall);
+      const belowStairs = this.dual(() => buildBelowStairs(b.floors, floor));
+      const belowStairGroup = belowStairs ? new Group() : undefined;
+      if (belowStairGroup && belowStairs) {
+        belowStairGroup.add(new Mesh(belowStairs.walls, materials.wall), new LineSegments(belowStairs.lines, materials.lines));
+        belowStairGroup.visible = false;
+      }
       glassWalls.renderOrder = 6;
       // pool water after the basin, see-through
       const waterMesh = new Mesh(geo.water, materials.water);
@@ -3562,6 +3569,7 @@ export class FloorplanViewer {
         pattern,
         glowMesh,
         wallMesh,
+        ...(belowStairGroup ? [belowStairGroup] : []),
         waterMesh,
         new LineSegments(geo.lines, materials.lines),
         framesMesh,
@@ -3665,6 +3673,7 @@ export class FloorplanViewer {
         glassTris: [],
         blindTris: [],
         wallMesh,
+        belowStairGroup,
         screenMesh,
         screenSig: "",
         screenPics: new Map(),
@@ -4032,6 +4041,7 @@ export class FloorplanViewer {
     fv.group.visible = fv.o > 0.02;
     // a multiply layer cannot fade, so it goes with the first step; the tablet level leaves it out
     fv.shadowMesh.visible = fv.o > 0.98 && !this.lowQuality;
+    if (fv.belowStairGroup) fv.belowStairGroup.visible = this.floorId === fv.floor.id && this.floorStack !== "stacked";
     if (Math.abs(fv.appliedO - fv.o) < 1e-3) return;
     fv.appliedO = fv.o;
     const m = fv.materials;
@@ -6089,6 +6099,7 @@ export class FloorplanViewer {
         fv.y = 0;
         fv.o = 1;
         this.applyFloor(fv);
+        if (fv.belowStairGroup) fv.belowStairGroup.visible = false;
         fv.group.visible = true;
         fv.mask.standing.value = 0;
         fv.mask.glass.value = 0;

@@ -81,8 +81,8 @@ const BUILTIN: Record<string, readonly FinishRole[]> = {
   kitchen: ["wood", "front", "body"],
   island: ["wood", "front", "body"],
   worktop: ["wood"],
-  stairs: ["wood"],
-  stairs_u: ["wood"],
+  stairs: ["wood", "body"],
+  stairs_u: ["wood", "body"],
   // cabinets and storage furniture with doors/drawers:
   wardrobe: ["front", "body"],
   tall_cabinet: ["front", "body"],
