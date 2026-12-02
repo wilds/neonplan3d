@@ -424,6 +424,24 @@ export interface Furniture {
   /** Parking spots: a sensor naming the kind of vehicle, and which vehicle each state means. */
   type_entity?: string | null;
   types?: { state: string; vehicle: string }[];
+  /** Weather station furniture: whether to show the weather hologram card (default true). */
+  weather_card?: boolean;
+  /** Weather station furniture: optional per-station entity overrides (null = inherit building settings). */
+  rain_entity?: EntityRef;
+  wind_speed_entity?: EntityRef;
+  wind_bearing_entity?: EntityRef;
+  illuminance_entity?: EntityRef;
+  temp_entity?: EntityRef;
+  humidity_entity?: EntityRef;
+  wind_gust_entity?: EntityRef;
+  rain_total_entity?: EntityRef;
+  solar_radiation_entity?: EntityRef;
+  uv_index_entity?: EntityRef;
+}
+
+/** Whether a furniture type represents a weather station (e.g. Home & Garden pack). */
+export function isWeatherStation(type: string): boolean {
+  return type === "pack:home_garden:weather_station_pole" || type === "pack:home_garden:weather_station_wall" || /(^|:)weather_station(_pole|_wall)?$/.test(type);
 }
 
 export type LampMount = "ceiling" | "floor" | "table" | "wall";
@@ -904,6 +922,18 @@ export interface BuildingSettings extends StylePlan {
   rain_warning?: boolean;
   /** Rain from a weather station of your own (a rain sensor or a rain rate) instead of the weather entity (D407). */
   rain_entity?: string | null;
+  /** Wind speed from a weather station of your own instead of the weather entity. */
+  wind_speed_entity?: string | null;
+  /** Wind direction from a weather station of your own instead of the weather entity. */
+  wind_bearing_entity?: string | null;
+  /** Outdoor illuminance from a weather station of your own instead of solar calculations alone. */
+  illuminance_entity?: string | null;
+  /** Visual wind indicator in 3D: airport windsock and/or blowing leaves. */
+  wind_indicator?: boolean;
+  /** Visual indicator style: both, windsock only, or blowing leaves only. */
+  wind_indicator_style?: "both" | "windsock" | "leaves" | null;
+  /** Windsock position on plot or roof. */
+  wind_indicator_position?: "front_left" | "front_right" | "back_left" | "back_right" | "roof" | null;
   /** Warnings name the device after the room (default on); off = only "Room · Smoke" when the warning has a room (#374). */
   alert_names?: boolean;
   /**

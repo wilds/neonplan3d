@@ -71,8 +71,25 @@ function waterText(hass: HomeAssistant, v: number, unit: string): string {
   return `${formatNumber(hass, v, v < 10 ? 2 : 0)} ${unit}`;
 }
 
+interface WeatherCardData {
+  id: string;
+  condition: string | null;
+  temp: string | null;
+  humidity: string | null;
+  windSpeed: string | null;
+  windGust: string | null;
+  windBearingDeg: number | null;
+  windBearingLabel: string | null;
+  rain: string | null;
+  rainTotal: string | null;
+  raining: boolean;
+  illuminance: string | null;
+  solarRadiation: string | null;
+  uvIndex: string | null;
+}
+
 interface HoloCard {
-  kind: "main" | "plant" | "device" | "media" | "car" | "module" | "bin";
+  kind: "main" | "plant" | "device" | "media" | "car" | "module" | "bin" | "weather";
   /**
    * Haushalt Pro: the tag of a waste bin that goes out – its colour and when ("Tomorrow") – or of bins standing
    * together (one line each, in pickup order), a mailbox with post or a thirsty plant (a round symbol from afar).
@@ -85,6 +102,8 @@ interface HoloCard {
   name: string;
   /** Auto Pro: the car in its parking spot (charge, range, charging, lock, climate). */
   car?: { spot: string; soc: number | null; range: number | null; rangeUnit: string; chargingW: number | null; charging: boolean; locked: boolean | null; climateOn: boolean | null; lock: string | null; climate: string | null; charge: string | null };
+  /** Weather station furniture: current wind, rain and illuminance. */
+  weather?: WeatherCardData;
   /** Klang & Kino: what the player plays right now. */
   media?: { id: string; title: string; artist: string; picture: string | null; volume: number; playing: boolean };
   /** The plant's power now (W); null on the main card (it shows the house). */
@@ -124,7 +143,7 @@ import { fireworkNow, lawnSnow, loadSnowHistory, roofLightsOn, snowLevel, winter
 import { getPacks, isPackCooktop, isPackHeater, isPackType, isRobotVacuum, mountBase, packItem, packRobotCentre, packMotion, packName, packSpinAxis, packsVersion, setPlanItems } from "../packs.ts";
 import { parkedVehicle, PRESENT_STATES, parkedVehicles, vehicleFurniture } from "../parking.ts";
 import { TRAIL_ICON, TRAIL_WINDOW_MS, trailEvents, trailPoints, trailSources, trailTime, type HistoryRow } from "../trail.ts";
-import { limitEffects, weatherEntity, weatherState } from "../weather.ts";
+import { compassLabel, limitEffects, parseWindBearing, stationIlluminance, stationRain, weatherEntity, weatherState, weatherStationSiblings } from "../weather.ts";
 import { SHOW_PRESENCE } from "../flags.ts";
 import { hasFeature, manualUrl, projectionOn, released, shopUrl, type Feature } from "../features.ts";
 import { searchIndex, searchItems, type SearchItem } from "../search.ts";
@@ -140,7 +159,7 @@ import { load3d } from "../load3d.ts";
 import { loadFun } from "../load-fun.ts";
 import { detectionKind, scaleGlow, buildMarkers, cameraMotionSensors, lightLumensText, openMoreInfo, setCameraSensors, stateText, toggleEntity } from "../markers.ts";
 import { activeSections, roofUnderAt, sectionAbove, sectionCutsBelow } from "../roof-sections.ts";
-import { centroid, furnitureFootprint, gangEntities, gangsOf, GANG_TYPES, STAIR_TYPES, TECH_TYPES, isLamp, setTerrain, poolFloorY, LAMP_MODEL, LIFT_SPOTS, outdoorGround, pointInPolygon, poolWaterY, spotDepth, surfaceHeight, zonesOf, type Building, type Floor, type Furniture, type Pet, type StartView } from "../model.ts";
+import { centroid, furnitureFootprint, gangEntities, gangsOf, GANG_TYPES, STAIR_TYPES, TECH_TYPES, isLamp, isWeatherStation, setTerrain, poolFloorY, LAMP_MODEL, LIFT_SPOTS, outdoorGround, pointInPolygon, poolWaterY, spotDepth, surfaceHeight, zonesOf, type Building, type Floor, type Furniture, type Pet, type StartView } from "../model.ts";
 
 import { pathLength, pipePath, pointAlong, type P3 } from "../geometry/runs.ts";
 import { pipePieces, poolAreas, poolNodeAt, poolWallNormal, underBasin, PIPE_IDLE, type PipePiece } from "../pool-runs.ts";
@@ -537,6 +556,8 @@ export class Fp3dView3d extends LitElement {
   private holoFolded = new Set<number>();
   /** Media cards folded by the user, by player (positions shift as players start and stop). */
   private mediaFolded = new Set<string>();
+  /** Weather station hologram cards temporarily hidden by the user in 3D view. */
+  private weatherHidden = new Set<string>();
   /** Module cards that show their minor values also on a narrow card or the tablet level (this device, #1016). */
   private moduleFull = new Set<string>(readModuleFull());
   /** A module card just opened from its marker (it lights up for a moment). */
@@ -1436,6 +1457,12 @@ export class Fp3dView3d extends LitElement {
     ]);
     // a tap on the item itself does what a tap on its module marker does
     for (const m of this.scene) if (m.kind === "marker" && m.card && m.furnitureId && !furniture.targets.has(m.furnitureId)) furniture.targets.set(m.furnitureId, `module:${m.id}`);
+    // tapping a weather station in 3D toggles its weather hologram window (re-opening it after closing with ✕)
+    for (const floor of b.floors) {
+      for (const f of floor.furniture) {
+        if (isWeatherStation(f.type) && f.weather_card !== false) furniture.targets.set(f.id, `weather:${f.id}`);
+      }
+    }
     v.setTrail(trail, this.replay ? this.robotPaths(hass, b) : []);
     v.setPickTargets(furniture.targets, this.openingTargets());
     v.setScreens(furniture.screens);
@@ -1802,6 +1829,25 @@ export class Fp3dView3d extends LitElement {
         cards.push({ kind: "bin", name: g.lines.map((t) => t.name).join(", "), w: null, dayIds: [], battery: null, bin: { lines, soon: lines.some((l) => l.soon), icon: g.lines.length === 1 ? (g.lines[0].icon ?? null) : null } });
       }
     }
+    // Weather station furniture: glass hologram card with wind speed, direction, rain and illuminance
+    {
+      const holoSize = (b.settings.roof.hologram ?? DEFAULT_HOLOGRAM).size;
+      for (const floor of b.floors) {
+        for (const f of floor.furniture) {
+          if (!isWeatherStation(f.type) || f.weather_card === false || this.weatherHidden.has(f.id)) continue;
+          const top = mountBase(floor, f) + f.h;
+          anchors.push({ p: [f.x, floor.elevation + top + 0.25, f.z], n: [0, 1, 0], floorId: floor.id, size: holoSize * 0.72, roof: false, views: "all", room: roomAt(floor, f.x, f.z) });
+          cards.push({
+            kind: "weather",
+            name: f.name || furnitureName(hass, f.type),
+            w: null,
+            dayIds: [],
+            battery: null,
+            weather: this.weatherCardData(hass, b, f),
+          });
+        }
+      }
+    }
     v.setSound(sound);
     // walking: only the glass cards of the room one stands in (the others would float through the walls)
     const room = this._walk ? this.walkRoomPts : null;
@@ -1859,19 +1905,35 @@ export class Fp3dView3d extends LitElement {
     const sun = hass.states["sun.sun"]?.attributes;
     const elevation = typeof sun?.elevation === "number" ? sun.elevation : null;
     v.setSun(this.sunFx !== false && elevation !== null && typeof sun?.azimuth === "number" ? { elevation, azimuth: sun.azimuth } : null);
+    const illuminanceVal = b.settings.illuminance_entity ? stationIlluminance(hass, b.settings.illuminance_entity) : null;
+    v.setIlluminance(illuminanceVal);
     // the compass ring's letters: the first letter of each direction in the user's language
     const letter = (k: I18nKey) => translate(hass, k).charAt(0).toUpperCase();
     v.setSunPath(this.sunFx === false ? null : this.sunPathToday(hass), [letter("compass_n"), letter("compass_e"), letter("compass_s"), letter("compass_w")], hourCycle(hass));
     // the style follows the sun, the clock and the helper entity (setStyle ignores a style it already shows)
     v.setStyle(this.effectiveStyle());
     // the weather outside: clouds darken the sky, rain, snow and fog fall over the plot
-    const raw = this.weather && !this.dimmed && hasFeature("weather") ? weatherState(hass, weatherEntity(hass, this.weatherEntityId ?? b.settings.weather_entity), b.settings.rain_entity) : null;
+    const raw = this.weather && !this.dimmed && hasFeature("weather")
+      ? weatherState(
+          hass,
+          weatherEntity(hass, this.weatherEntityId ?? b.settings.weather_entity),
+          b.settings.rain_entity,
+          b.settings.wind_speed_entity,
+          b.settings.wind_bearing_entity,
+          b.settings.illuminance_entity,
+        )
+      : null;
     const weather = raw ? limitEffects(raw, b.settings.weather_effects) : null;
     this.cloud = weather?.cloud ?? 0;
-    this._sky = (elevation === null ? 0 : Math.min(1, Math.max(0, (elevation + 4) / 16))) * (1 - 0.45 * this.cloud);
+    if (illuminanceVal !== null) {
+      const envelope = elevation === null || elevation <= -8 ? 0 : Math.min(1, Math.max(0, (elevation + 8) / 10));
+      this._sky = illuminanceVal * envelope;
+    } else {
+      this._sky = (elevation === null ? 0 : Math.min(1, Math.max(0, (elevation + 4) / 16))) * (1 - 0.45 * this.cloud);
+    }
     // with the feature on, the viewer always gets the weather (the sun and moon disc shows on clear days too)
     const disc = weather ? weather.sky : (b.settings.weather_effects ?? ["sky"]).includes("sky");
-    v.setWeather(this.weather && !this.dimmed && hasFeature("weather") ? { ...(weather ?? { rain: 0, snow: 0, fog: 0, cloud: 0, wind: 0 }), sky: this.skyColor(), disc } : null);
+    v.setWeather(this.weather && !this.dimmed && hasFeature("weather") ? { ...(weather ?? { rain: 0, snow: 0, fog: 0, cloud: 0, wind: 0, wind_bearing: null }), illuminance: illuminanceVal, sky: this.skyColor(), disc } : null);
     this.watchLightning(!!weather?.lightning);
     this.applyTint();
     const hasEnergy = summary.grid !== null || summary.solar !== null || summary.battery !== null || summary.tariff !== null;
@@ -2423,21 +2485,212 @@ export class Fp3dView3d extends LitElement {
    */
   private renderHologram() {
     const e = this._energy;
+    const weatherOnly = () => this._holos.map((card, i) => (card.kind === "weather" ? this.renderWeatherCard(card, i) : nothing));
+    // Weather station cards are visible even without Pro add-ons or energy cards enabled (unless quiet mode is active).
+    if (this._cardsQuiet) return nothing;
     // Haushalt Pro's tags (bins, post, a thirsty plant) are no energy holograms: they show on their own
-    const tagsOnly = () => this._holos.map((card, i) => (card.kind === "bin" ? this.renderBinCard(card, i) : nothing));
+    const tagsOnly = () => this._holos.map((card, i) => (card.kind === "weather" ? this.renderWeatherCard(card, i) : card.kind === "bin" ? this.renderBinCard(card, i) : nothing));
     // a module with a card or a label of its own needs no Pro add-on for them
     const fromModule = this._holos.some((c) => c.kind === "module" || c.tag);
     // the editor keeps the energy bar off but asks for the holograms in its energy tool
-    if (!(fromModule || hasFeature("energy_pro") || hasFeature("sound") || hasFeature("auto_pro") || hasFeature("pool") || hasFeature("household")) || !this.cardsOn()) return hasFeature("household") || fromModule ? tagsOnly() : nothing;
+    if (!(fromModule || hasFeature("energy_pro") || hasFeature("sound") || hasFeature("auto_pro") || hasFeature("pool") || hasFeature("household")) || !this.cardsOn()) {
+      return hasFeature("household") || fromModule ? tagsOnly() : weatherOnly();
+    }
     // in an opened room the energy cards come only when switched on (Energie Pro); the music cards of the room always
     // (#911 – a Klang & Kino owner without Energie Pro could not switch them on at all)
     if (this.roomId && !(this.building?.settings.roof.hologram ?? DEFAULT_HOLOGRAM).device_room) {
-      return this._holos.map((card, i) => (card.kind === "media" ? this.renderMediaCard(card, i) : card.kind === "bin" ? this.renderBinCard(card, i) : nothing));
+      return this._holos.map((card, i) => (card.kind === "weather" ? this.renderWeatherCard(card, i) : card.kind === "media" ? this.renderMediaCard(card, i) : card.kind === "bin" ? this.renderBinCard(card, i) : nothing));
     }
     // the plants' cards belong to the house view – with a single floor that floor is the house view (#255)
     const house = this.floorId === null || (this.building?.floors.length ?? 0) <= 1;
     const plants = !!e && (e.solar !== null || e.grid !== null || e.battery !== null) && house;
-    return this._holos.map((card, i) => (card.kind === "module" ? this.renderModuleCard(card, i) : card.kind === "bin" ? this.renderBinCard(card, i) : card.kind === "car" ? this.renderCarCard(card, i) : card.kind === "media" ? this.renderMediaCard(card, i) : card.kind === "device" ? this.renderDeviceCard(card, i) : plants ? this.renderHoloCard(card, i, e!) : nothing));
+    return this._holos.map((card, i) => (card.kind === "weather" ? this.renderWeatherCard(card, i) : card.kind === "module" ? this.renderModuleCard(card, i) : card.kind === "bin" ? this.renderBinCard(card, i) : card.kind === "car" ? this.renderCarCard(card, i) : card.kind === "media" ? this.renderMediaCard(card, i) : card.kind === "device" ? this.renderDeviceCard(card, i) : plants ? this.renderHoloCard(card, i, e!) : nothing));
+  }
+
+  private weatherCardData(hass: HomeAssistant, b: Building, f: Furniture): WeatherCardData {
+    const pick = (local: string | null | undefined, fallback: string | null | undefined, sibling?: string) =>
+      local === "none" ? null : local || fallback || sibling || null;
+    const sib = weatherStationSiblings(hass, [
+      f.entity,
+      f.temp_entity,
+      f.humidity_entity,
+      f.rain_entity,
+      f.rain_total_entity,
+      f.wind_speed_entity,
+      f.wind_gust_entity,
+      f.wind_bearing_entity,
+      f.illuminance_entity,
+      f.solar_radiation_entity,
+      f.uv_index_entity,
+      b.settings.rain_entity,
+      b.settings.wind_speed_entity,
+      b.settings.wind_bearing_entity,
+      b.settings.illuminance_entity,
+    ]);
+    const weatherId = f.entity === "none" ? null : f.entity || weatherEntity(hass, this.weatherEntityId ?? b.settings.weather_entity);
+    const tempId = pick(f.temp_entity, null, sib.temp);
+    const humidityId = pick(f.humidity_entity, null, sib.humidity);
+    const rainId = pick(f.rain_entity, b.settings.rain_entity, sib.rainRate);
+    const rainTotalId = pick(f.rain_total_entity, null, sib.rainTotal);
+    const windSpeedId = pick(f.wind_speed_entity, b.settings.wind_speed_entity, sib.windSpeed);
+    const windGustId = pick(f.wind_gust_entity, null, sib.windGust);
+    const windBearingId = pick(f.wind_bearing_entity, b.settings.wind_bearing_entity, sib.windBearing);
+    const illumId = pick(f.illuminance_entity, b.settings.illuminance_entity, sib.illuminance);
+    const solarId = pick(f.solar_radiation_entity, null, sib.solarRadiation);
+    const uvId = pick(f.uv_index_entity, null, sib.uvIndex);
+
+    const wSt = weatherId ? hass.states[weatherId] : undefined;
+    const wAttrs = (wSt?.attributes ?? {}) as Record<string, unknown>;
+    const condition = wSt && wSt.state !== "unavailable" && wSt.state !== "unknown" ? wSt.state : null;
+
+    const fmtNumSensor = (id: string | null, fallbackUnit: string, decimals = 1, compactUnit = false): string | null => {
+      const st = id ? hass.states[id] : undefined;
+      if (!st || st.state === "unavailable" || st.state === "unknown") return null;
+      const v = Number(st.state);
+      if (!Number.isFinite(v)) return null;
+      const unit = String(st.attributes.unit_of_measurement ?? fallbackUnit).trim();
+      const dec = Math.abs(v) >= 100 ? 0 : Math.abs(v) > 0 && Math.abs(v) < 1 && decimals >= 1 ? 2 : decimals;
+      const numStr = formatNumber(hass, v, dec);
+      if (!unit) return numStr;
+      return compactUnit && unit === "%" ? `${numStr}%` : `${numStr} ${unit}`;
+    };
+
+    let temp = fmtNumSensor(tempId, "°C", 1);
+    if (temp === null && typeof wAttrs.temperature === "number") {
+      temp = `${formatNumber(hass, wAttrs.temperature, 1)} ${String(wAttrs.temperature_unit ?? "°C")}`;
+    }
+
+    let humidity = fmtNumSensor(humidityId, "%", 0, true);
+    if (humidity === null && typeof wAttrs.humidity === "number") {
+      humidity = `${formatNumber(hass, wAttrs.humidity, 0)}%`;
+    }
+
+    let windSpeed = fmtNumSensor(windSpeedId, "km/h", 1);
+    if (windSpeed === null && typeof wAttrs.wind_speed === "number") {
+      const unit = String(wAttrs.wind_speed_unit ?? "km/h");
+      windSpeed = `${formatNumber(hass, wAttrs.wind_speed, wAttrs.wind_speed >= 100 ? 0 : 1)} ${unit}`;
+    }
+
+    const windGust = fmtNumSensor(windGustId, "km/h", 1);
+
+    const bearingSt = windBearingId ? hass.states[windBearingId] : undefined;
+    const windBearingDeg = bearingSt && bearingSt.state !== "unavailable" && bearingSt.state !== "unknown" ? parseWindBearing(bearingSt.state) : parseWindBearing(wAttrs.wind_bearing);
+    const windBearingLabel = windBearingDeg !== null ? `${Math.round(windBearingDeg)}° ${compassLabel(windBearingDeg)}` : null;
+
+    let rain: string | null = null;
+    let raining = false;
+    const rainSt = rainId ? hass.states[rainId] : undefined;
+    if (rainSt && rainSt.state !== "unavailable" && rainSt.state !== "unknown") {
+      if (rainSt.entity_id.startsWith("binary_sensor.")) {
+        raining = rainSt.state === "on";
+        rain = translate(hass, raining ? "holo_ws_raining" : "holo_ws_dry");
+      } else {
+        const rn = stationRain(hass, rainId);
+        raining = (rn ?? 0) > 0;
+        rain = fmtNumSensor(rainId, "mm/h", 2) ?? translate(hass, raining ? "holo_ws_raining" : "holo_ws_dry");
+      }
+    } else if (condition) {
+      raining = ["rainy", "pouring", "lightning-rainy", "hail", "snowy-rainy"].includes(condition);
+      rain = translate(hass, raining ? "holo_ws_raining" : "holo_ws_dry");
+    }
+
+    const rainTotal = fmtNumSensor(rainTotalId, "mm", 1);
+    const illuminance = fmtNumSensor(illumId, "lx", 0);
+    const solarRadiation = fmtNumSensor(solarId, "W/m²", 0);
+    const uvSt = uvId ? hass.states[uvId] : undefined;
+    const uvNum = uvSt && uvSt.state !== "unavailable" && uvSt.state !== "unknown" ? Number(uvSt.state) : NaN;
+    const uvIndex = Number.isFinite(uvNum) ? formatNumber(hass, uvNum, Number.isInteger(uvNum) ? 0 : 1) : null;
+
+    return {
+      id: f.id,
+      condition,
+      temp,
+      humidity,
+      windSpeed,
+      windGust,
+      windBearingDeg,
+      windBearingLabel,
+      rain,
+      rainTotal,
+      raining,
+      illuminance,
+      solarRadiation,
+      uvIndex,
+    };
+  }
+
+  /** Weather station furniture hologram card: full outdoor weather measurements, collapsible and hideable. */
+  private renderWeatherCard(card: HoloCard, index: number) {
+    const hass = this.hass;
+    const t = (k: Parameters<typeof translate>[1]) => translate(hass, k);
+    const w = card.weather!;
+    const key = `ws:${w.id}`;
+    const open = !this.mediaFolded.has(key);
+    const toggle = () => {
+      if (this.mediaFolded.has(key)) this.mediaFolded.delete(key);
+      else this.mediaFolded.add(key);
+      this.requestUpdate();
+    };
+    const hide = (ev: Event) => {
+      ev.stopPropagation();
+      this.weatherHidden.add(w.id);
+      this.syncDevices(true);
+    };
+    const icon = w.raining
+      ? "🌧"
+      : w.condition === "snowy"
+        ? "❄"
+        : w.condition === "lightning" || w.condition === "lightning-rainy"
+          ? "⛈"
+          : w.condition === "clear-night"
+            ? "🌙"
+            : w.condition === "cloudy" || w.condition === "fog"
+              ? "☁"
+              : w.condition === "partlycloudy"
+                ? "⛅"
+                : w.condition === "windy" || w.condition === "windy-variant"
+                  ? "💨"
+                  : "🌤";
+    return html`<svg class="fp3d-holo-link" data-holo=${index} hidden aria-hidden="true"><line x1="0" y1="0" x2="0" y2="0" /><circle cx="0" cy="0" r="3" /></svg>
+      <div class="fp3d-holo fp3d-holo-dev fp3d-holo-weather ${open ? "" : "fp3d-holo-min"} ${this._low ? "fp3d-holo-plain" : ""}" data-holo=${index} hidden role="group" aria-label=${card.name}>
+        <div class="fp3d-holo-sheen"></div>
+        <div class="fp3d-holo-scan"></div>
+        <div class="fp3d-holo-body">
+          <div class="fp3d-holo-head" role="button" tabindex="0" @click=${toggle}>
+            <span>${icon} ${card.name}</span>
+            <span class="fp3d-holo-ws-right">
+              ${w.temp ? html`<span class="fp3d-holo-live">${w.temp}</span>` : nothing}
+              <button class="fp3d-holo-close" type="button" title=${t("holo_ws_hide")} aria-label=${t("holo_ws_hide")} @click=${hide}>✕</button>
+            </span>
+          </div>
+          ${open
+            ? html`<div class="fp3d-holo-grid fp3d-holo-ws-grid">
+                ${w.temp ? html`<div class="fp3d-holo-cell">${t("holo_ws_temp")}<br /><b>${w.temp}</b></div>` : nothing}
+                ${w.humidity ? html`<div class="fp3d-holo-cell">${t("holo_ws_humidity")}<br /><b>${w.humidity}</b></div>` : nothing}
+                <div class="fp3d-holo-cell">
+                  ${t("holo_ws_wind")}<br /><b>${w.windSpeed ?? "–"}</b>
+                </div>
+                ${w.windGust ? html`<div class="fp3d-holo-cell">${t("holo_ws_gust")}<br /><b>${w.windGust}</b></div>` : nothing}
+                <div class="fp3d-holo-cell">
+                  ${t("holo_ws_dir")}<br />
+                  <b class="fp3d-holo-wind-dir">
+                    ${w.windBearingDeg !== null
+                      ? svg`<svg viewBox="0 0 16 16" width="12" height="12" style="transform:rotate(${w.windBearingDeg}deg)" aria-hidden="true"><path d="M8 1.5l3.8 11-3.8-2.4-3.8 2.4z" fill="currentColor"/></svg>`
+                      : nothing}
+                    <span>${w.windBearingLabel ?? "–"}</span>
+                  </b>
+                </div>
+                <div class="fp3d-holo-cell ${w.raining ? "fp3d-holo-exp" : ""}">
+                  ${t("holo_ws_rain")}<br /><b>${w.rain ?? "–"}</b>
+                </div>
+                ${w.rainTotal ? html`<div class="fp3d-holo-cell">${t("holo_ws_rain_total")}<br /><b>${w.rainTotal}</b></div>` : nothing}
+                ${w.illuminance ? html`<div class="fp3d-holo-cell">${t("holo_ws_light")}<br /><b>${w.illuminance}</b></div>` : nothing}
+                ${w.solarRadiation ? html`<div class="fp3d-holo-cell">${t("holo_ws_solar")}<br /><b>${w.solarRadiation}</b></div>` : nothing}
+                ${w.uvIndex ? html`<div class="fp3d-holo-cell">${t("holo_ws_uv")}<br /><b>${w.uvIndex}</b></div>` : nothing}
+              </div>`
+            : html`<div class="fp3d-holo-sub">${w.windSpeed ?? "–"}${w.rain ? ` · ${w.rain}` : ""}</div>`}
+        </div>
+      </div>`;
   }
 
   /** Haushalt Pro: a waste bin's small hologram – when it goes out, in the bin's colour. */
@@ -4316,7 +4569,7 @@ export class Fp3dView3d extends LitElement {
     if (entityId.startsWith("opening:")) return this.onOpeningTap(entityId.slice(8), x, y, true);
     // a module's marker, a trail pin or a lamp without a light is no entity of Home Assistant: a long press does what
     // a tap does, instead of opening the details of "module:…" – an entity that does not exist (#1314)
-    if (/^(module|popup|trail|lamp):/.test(entityId)) return this.onDeviceTap(entityId, x, y);
+    if (/^(module|popup|trail|lamp|weather):/.test(entityId)) return this.onDeviceTap(entityId, x, y);
     // a wall switch or socket: the quick menu of its one entity, else the frame's menu
     if (entityId.startsWith("gangs:")) {
       const f = this.building?.floors.flatMap((m) => m.furniture).find((m) => m.id === entityId.slice(6));
@@ -6737,6 +6990,13 @@ export class Fp3dView3d extends LitElement {
   private onDeviceTap(entityId: string, x = 0, y = 0): void {
     // trail pins and lamps without a light are drawn, but nothing of Home Assistant stands behind them
     if (entityId.startsWith("trail:") || entityId.startsWith("lamp:")) return;
+    if (entityId.startsWith("weather:")) {
+      const fid = entityId.slice(8);
+      if (this.weatherHidden.has(fid)) this.weatherHidden.delete(fid);
+      else this.weatherHidden.add(fid);
+      this.syncDevices(true);
+      return;
+    }
     if (entityId.startsWith("module:")) return this.openModuleCard(entityId.slice(7));
     if (entityId.startsWith("popup:")) return this.openModulePopup(entityId.slice(6));
     if (entityId.startsWith("opening:")) return this.onOpeningTap(entityId.slice(8), x, y, false);
@@ -9482,6 +9742,43 @@ export class Fp3dView3d extends LitElement {
       }
       .fp3d-holo-live {
         color: #5dffb0;
+      }
+      .fp3d-holo-ws-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .fp3d-holo-close {
+        background: transparent;
+        border: none;
+        color: rgba(160, 240, 255, 0.75);
+        font-size: 11px;
+        line-height: 1;
+        padding: 1px 3px;
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      .fp3d-holo-close:hover {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .fp3d-holo-weather {
+        min-width: 215px;
+        max-width: 265px;
+      }
+      .fp3d-holo-ws-grid {
+        margin-top: 6px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px 10px;
+      }
+      .fp3d-holo-wind-dir {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .fp3d-holo-wind-dir svg {
+        color: #7fe8ff;
+        flex: 0 0 auto;
       }
       .fp3d-holo-big {
         display: flex;

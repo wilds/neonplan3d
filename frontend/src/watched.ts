@@ -7,11 +7,11 @@ import { powerSensorFor } from "./energy.ts";
 import { hasFeature } from "./features.ts";
 import { mapCamera } from "./live/vacuum-map.ts";
 import { cameraMotionSensors, placedEntities } from "./markers.ts";
-import type { Building } from "./model.ts";
+import { isWeatherStation, type Building } from "./model.ts";
 import { parkingEntities } from "./parking.ts";
 import { trailSources } from "./trail.ts";
 import type { HomeAssistant } from "./types.ts";
-import { weatherEntity } from "./weather.ts";
+import { weatherEntity, weatherStationSiblings } from "./weather.ts";
 import { householdEntities } from "./household.ts";
 
 export interface WatchLinks {
@@ -54,6 +54,33 @@ export function watchedEntities(hass: HomeAssistant, b: Building, w: WatchLinks)
   // Haushalt Pro: the bins' calendars and sensors, the mailboxes' flaps and doors
   const household = hasFeature("household") ? [...b.floors.flatMap((f) => f.furniture.flatMap(householdEntities)), b.settings.household?.notes ?? null].filter((id): id is string => !!id && id !== "none") : [];
   const weather = weatherEntity(hass, w.weatherEntityId ?? b.settings.weather_entity);
-  const all = [...placed, ...cameraSensors, ...links, ...power, ...furniture, ...states, ...doors, ...binds, ...robotRooms, ...robotMap, ...roofWindowIds, ...solarIds, ...pictureRules, e.grid, e.solar, e.battery, e.battery_soc, e.consumption, e.tariff, ...presence, ...lights, ...heat, ...w.warnings, ...parking, ...motion, ...household, weather, "sun.sun"];
+  const furnWeather = b.floors.flatMap((f) =>
+    f.furniture.flatMap((m) => {
+      const explicit = [
+        m.rain_entity ?? null,
+        m.wind_speed_entity ?? null,
+        m.wind_bearing_entity ?? null,
+        m.illuminance_entity ?? null,
+        m.temp_entity ?? null,
+        m.humidity_entity ?? null,
+        m.wind_gust_entity ?? null,
+        m.rain_total_entity ?? null,
+        m.solar_radiation_entity ?? null,
+        m.uv_index_entity ?? null,
+      ];
+      if (!isWeatherStation(m.type)) return explicit;
+      const sib = weatherStationSiblings(hass, [
+        m.entity,
+        ...explicit,
+        b.settings.rain_entity,
+        b.settings.wind_speed_entity,
+        b.settings.wind_bearing_entity,
+        b.settings.illuminance_entity,
+      ]);
+      return [...explicit, ...Object.values(sib)];
+    }),
+  );
+  const stationWeather = [b.settings.rain_entity, b.settings.wind_speed_entity, b.settings.wind_bearing_entity, b.settings.illuminance_entity, ...furnWeather].filter((id): id is string => !!id && id !== "none");
+  const all = [...placed, ...cameraSensors, ...links, ...power, ...furniture, ...states, ...doors, ...binds, ...robotRooms, ...robotMap, ...roofWindowIds, ...solarIds, ...pictureRules, e.grid, e.solar, e.battery, e.battery_soc, e.consumption, e.tariff, ...presence, ...lights, ...heat, ...w.warnings, ...parking, ...motion, ...household, weather, ...stationWeather, "sun.sun"];
   return [...new Set(all.filter((id): id is string => !!id))];
 }

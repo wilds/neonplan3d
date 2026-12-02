@@ -653,6 +653,10 @@
  "rain_warning": "Upozornenie: počas dažďa je otvorené okno",
  "rain_entity": "Dážď z vlastnej meteostanice",
  "rain_entity_hint": "Senzor zrážok (zapnutý = prší) alebo intenzita zrážok (mm/h) z tvojej meteorologickej stanice určuje, či pri dome prší. Používa sa na upozornenie na dážď a jeho zobrazenie v 3D. Ak nič nevyberieš, rozhoduje entita počasia.",
+ "wind_speed_entity": "Rýchlosť vetra z vlastnej meteostanice",
+ "wind_speed_entity_hint": "Senzor rýchlosti vetra (km/h, m/s atď.) tvojej meteostanice pre vietor v 3D. Ak nič nevyberieš, rozhoduje entita počasia.",
+ "wind_bearing_entity": "Smer vetra z vlastnej meteostanice",
+ "wind_bearing_entity_hint": "Senzor smeru vetra (° alebo svetová strana) tvojej meteostanice. Ak nič nevyberieš, rozhoduje entita počasia.",
  "rain_ignore": "Nevarovať pri daždi",
  "rain_ignore_hint": "Toto okno môže zostať počas dažďa otvorené (napríklad pod strieškou): upozornenie sa preň nezobrazí, ostatné okná sa naďalej kontrolujú.",
  "outage_entity": "Hlásiť výpadok prúdu pomocou",
@@ -2635,5 +2639,7 @@
  "settings_group_screens": "Obrazovky",
  "settings_group_extensions": "Rozšírenia",
  "settings_group_system": "Systém",
- "backup_connection_error": "Spojenie s Home Assistant sa počas prenosu prerušilo. Zálohou to nie je – načítaj prosím stránku znova a skús to ešte raz."
+ "backup_connection_error": "Spojenie s Home Assistant sa počas prenosu prerušilo. Zálohou to nie je – načítaj prosím stránku znova a skús to ešte raz.",
+ "illuminance_entity": "Osvetlenie z vlastnej meteostanice",
+ "illuminance_entity_hint": "Senzor osvetlenia (lux) tvojej meteostanice prispôsobí jas oblohy v 3D podľa skutočného svetla vonku."
 }

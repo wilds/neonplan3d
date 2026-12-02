@@ -24,7 +24,7 @@ import { connectionsAt, laidPipe, nearestOnOutline, planConnection, poolNodeAt, 
 import { devicePorts, FILTER_VALVES, jointPortAt, jointPorts, nodePart, poolPortFlow, portFlow, splitNode, type PortName } from "../pool-ports.ts";
 import { holeInRoom } from "../geometry/holes.ts";
 import { turnedBackground } from "../geometry/background.ts";
-import { weatherEntity, isRainSource } from "../weather.ts";
+import { weatherEntity, isRainSource, isWindSpeedSource, isWindBearingSource, isIlluminanceSource, isTempSource, isHumiditySource, isSolarRadiationSource, isUvIndexSource, isRainTotalSource } from "../weather.ts";
 import { isOutageSource } from "../outage.ts";
 import { SHOW_PRESENCE } from "../flags.ts";
 import { hasFeature, labOn, manualUrl, registerUrl, released, shopUrl, UNRELEASED } from "../features.ts";
@@ -67,6 +67,7 @@ import { type CarLinks, type Background, OUTDOOR_TOP, sidelightLayout, DEFAULT_W
   zonesOf,
   AVAILABLE_ALARM_MODES,
   type AlarmSettings,
+  isWeatherStation,
 } from "../model.ts";
 import { furnishRoom, PACKAGES, type PackageId } from "../packages.ts";
 import { edgeReach, freeOpeningTurned, generateWalls, locateOpening, openingHost, pointOnRoomEdge, type Wall, type WallSource } from "../geometry/walls.ts";
@@ -13653,7 +13654,7 @@ export class Fp3dEditor extends LitElement {
             >
           </div>`
         : nothing}
-      ${isElectric(f.type) ? this.renderFurnitureLinks(f) : !NO_STATE_TYPES.has(f.type) ? html`<div class="fp3d-form fp3d-links">${this.renderStateLinks(f)}</div>` : nothing} ${GANG_TYPES.has(f.type) ? this.renderGangsForm(f) : nothing} ${TECH_TYPES.has(f.type) ? this.renderTechForm(f) : nothing} ${f.type === "parking" ? this.renderParkingForm(f) : nothing} ${f.type === "neon_sign" ? this.renderSignForm(f) : nothing} ${f.type === "waste_bin" || f.type === "mailbox" ? this.renderHouseholdForm(f) : this.renderHouseholdExtras(f)}
+      ${isWeatherStation(f.type) ? this.renderWeatherStationForm(f) : isElectric(f.type) ? this.renderFurnitureLinks(f) : !NO_STATE_TYPES.has(f.type) ? html`<div class="fp3d-form fp3d-links">${this.renderStateLinks(f)}</div>` : nothing} ${GANG_TYPES.has(f.type) ? this.renderGangsForm(f) : nothing} ${TECH_TYPES.has(f.type) ? this.renderTechForm(f) : nothing} ${f.type === "parking" ? this.renderParkingForm(f) : nothing} ${f.type === "neon_sign" ? this.renderSignForm(f) : nothing} ${f.type === "waste_bin" || f.type === "mailbox" ? this.renderHouseholdForm(f) : this.renderHouseholdExtras(f)}
       ${this.renderIrrigationFurnitureFields(f)}
       ${this.renderShowIf(f)}
       ${this.renderModuleFurnitureFields(f)}
@@ -14533,6 +14534,49 @@ export class Fp3dEditor extends LitElement {
   }
 
   /** Wi-Fi access point, water heater and security sensors: how it is mounted and its entities. */
+  private renderWeatherStationForm(f: Furniture) {
+    if (!this.hass) return nothing;
+    const admin = this.isAdmin;
+    const s = this._doc.settings;
+    const weatherOpts = this.entityOptions((id) => id.startsWith("weather."));
+    const rainOpts = this.entityOptions((id) => isRainSource(this.hass!, id));
+    const windSpeedOpts = this.entityOptions((id) => isWindSpeedSource(this.hass!, id));
+    const windBearingOpts = this.entityOptions((id) => isWindBearingSource(this.hass!, id));
+    const illumOpts = this.entityOptions((id) => isIlluminanceSource(this.hass!, id));
+    const tempOpts = this.entityOptions((id) => isTempSource(this.hass!, id));
+    const humidityOpts = this.entityOptions((id) => isHumiditySource(this.hass!, id));
+    const rainTotalOpts = this.entityOptions((id) => isRainTotalSource(this.hass!, id));
+    const solarOpts = this.entityOptions((id) => isSolarRadiationSource(this.hass!, id));
+    const uvOpts = this.entityOptions((id) => isUvIndexSource(this.hass!, id));
+    const pick = (key: "entity" | "rain_entity" | "wind_speed_entity" | "wind_bearing_entity" | "illuminance_entity" | "temp_entity" | "humidity_entity" | "wind_gust_entity" | "rain_total_entity" | "solar_radiation_entity" | "uv_index_entity") => (v: string | null) =>
+      this.updateFurniture({ [key]: v });
+    return html`<div class="fp3d-form fp3d-links">
+      <h4 class="fp3d-wide" style="margin:6px 0 2px 0">🌤 ${this.t("ws_section")}</h4>
+      <label class="fp3d-check fp3d-wide" title=${this.t("ws_show_card_hint")}>
+        <input
+          type="checkbox"
+          .checked=${f.weather_card !== false}
+          ?disabled=${!admin}
+          @change=${(ev: Event) => this.updateFurniture({ weather_card: (ev.target as HTMLInputElement).checked ? undefined : false })}
+        />
+        ${this.t("ws_show_card")}
+      </label>
+      <p class="fp3d-sub fp3d-wide">${this.t("ws_show_card_hint")}</p>
+      <p class="fp3d-sub fp3d-wide">${this.t("ws_inherit_hint")}</p>
+      ${this.entitySelect(this.t("ws_weather_entity"), f.entity ?? null, s.weather_entity ?? weatherEntity(this.hass, null) ?? undefined, weatherOpts, pick("entity"))}
+      ${this.entitySelect(this.t("ws_temp_entity"), f.temp_entity ?? null, undefined, tempOpts, pick("temp_entity"))}
+      ${this.entitySelect(this.t("ws_humidity_entity"), f.humidity_entity ?? null, undefined, humidityOpts, pick("humidity_entity"))}
+      ${this.entitySelect(this.t("rain_entity"), f.rain_entity ?? null, s.rain_entity ?? undefined, rainOpts, pick("rain_entity"))}
+      ${this.entitySelect(this.t("ws_rain_total_entity"), f.rain_total_entity ?? null, undefined, rainTotalOpts, pick("rain_total_entity"))}
+      ${this.entitySelect(this.t("wind_speed_entity"), f.wind_speed_entity ?? null, s.wind_speed_entity ?? undefined, windSpeedOpts, pick("wind_speed_entity"))}
+      ${this.entitySelect(this.t("ws_wind_gust_entity"), f.wind_gust_entity ?? null, undefined, windSpeedOpts, pick("wind_gust_entity"))}
+      ${this.entitySelect(this.t("wind_bearing_entity"), f.wind_bearing_entity ?? null, s.wind_bearing_entity ?? undefined, windBearingOpts, pick("wind_bearing_entity"))}
+      ${this.entitySelect(this.t("illuminance_entity"), f.illuminance_entity ?? null, s.illuminance_entity ?? undefined, illumOpts, pick("illuminance_entity"))}
+      ${this.entitySelect(this.t("ws_solar_radiation_entity"), f.solar_radiation_entity ?? null, undefined, solarOpts, pick("solar_radiation_entity"))}
+      ${this.entitySelect(this.t("ws_uv_index_entity"), f.uv_index_entity ?? null, undefined, uvOpts, pick("uv_index_entity"))}
+    </div>`;
+  }
+
   private renderTechForm(f: Furniture) {
     if (!this.hass) return nothing;
     const admin = this.isAdmin;
@@ -16745,6 +16789,49 @@ export class Fp3dEditor extends LitElement {
         ${this.hass
           ? html`${this.entitySelect(this.t("rain_entity"), s.rain_entity ?? null, undefined, this.entityOptions((id) => isRainSource(this.hass!, id)), (v) => set({ rain_entity: v === "none" ? null : v }))}
               <p class="fp3d-sub fp3d-wide">${this.t("rain_entity_hint")}</p>`
+          : nothing}
+        ${this.hass
+          ? html`${this.entitySelect(this.t("wind_speed_entity"), s.wind_speed_entity ?? null, undefined, this.entityOptions((id) => isWindSpeedSource(this.hass!, id)), (v) => set({ wind_speed_entity: v === "none" ? null : v }))}
+              <p class="fp3d-sub fp3d-wide">${this.t("wind_speed_entity_hint")}</p>`
+          : nothing}
+        ${this.hass
+          ? html`${this.entitySelect(this.t("wind_bearing_entity"), s.wind_bearing_entity ?? null, undefined, this.entityOptions((id) => isWindBearingSource(this.hass!, id)), (v) => set({ wind_bearing_entity: v === "none" ? null : v }))}
+              <p class="fp3d-sub fp3d-wide">${this.t("wind_bearing_entity_hint")}</p>`
+          : nothing}
+        ${this.hass
+          ? html`${this.entitySelect(this.t("illuminance_entity"), s.illuminance_entity ?? null, undefined, this.entityOptions((id) => isIlluminanceSource(this.hass!, id)), (v) => set({ illuminance_entity: v === "none" ? null : v }))}
+              <p class="fp3d-sub fp3d-wide">${this.t("illuminance_entity_hint")}</p>`
+          : nothing}
+        <label class="fp3d-check fp3d-wide"
+          ><input type="checkbox" .checked=${!!s.wind_indicator} @change=${(ev: Event) => set({ wind_indicator: (ev.target as HTMLInputElement).checked || undefined })} />
+          ${this.t("wind_indicator")}</label
+        >
+        <p class="fp3d-sub fp3d-wide">${this.t("wind_indicator_hint")}</p>
+        ${s.wind_indicator
+          ? html`
+              <label class="fp3d-field fp3d-wide"
+                >${this.t("wind_indicator_style")}
+                <select @change=${(e: Event) => set({ wind_indicator_style: (e.target as HTMLSelectElement).value as any })}>
+                  <option value="both" ?selected=${s.wind_indicator_style === "both" || !s.wind_indicator_style}>${this.t("wind_indicator_both")}</option>
+                  <option value="windsock" ?selected=${s.wind_indicator_style === "windsock"}>${this.t("wind_indicator_windsock")}</option>
+                  <option value="leaves" ?selected=${s.wind_indicator_style === "leaves"}>${this.t("wind_indicator_leaves")}</option>
+                </select>
+              </label>
+              ${s.wind_indicator_style !== "leaves"
+                ? html`
+                    <label class="fp3d-field fp3d-wide"
+                      >${this.t("wind_indicator_position")}
+                      <select @change=${(e: Event) => set({ wind_indicator_position: (e.target as HTMLSelectElement).value as any })}>
+                        <option value="front_left" ?selected=${s.wind_indicator_position === "front_left" || !s.wind_indicator_position}>${this.t("wind_pos_front_left")}</option>
+                        <option value="front_right" ?selected=${s.wind_indicator_position === "front_right"}>${this.t("wind_pos_front_right")}</option>
+                        <option value="back_left" ?selected=${s.wind_indicator_position === "back_left"}>${this.t("wind_pos_back_left")}</option>
+                        <option value="back_right" ?selected=${s.wind_indicator_position === "back_right"}>${this.t("wind_pos_back_right")}</option>
+                        <option value="roof" ?selected=${s.wind_indicator_position === "roof"}>${this.t("wind_pos_roof")}</option>
+                      </select>
+                    </label>
+                  `
+                : nothing}
+            `
           : nothing}
         <label class="fp3d-check fp3d-wide" title=${this.t("alert_names_hint")}
           ><input type="checkbox" .checked=${s.alert_names !== false} @change=${(ev: Event) => set({ alert_names: (ev.target as HTMLInputElement).checked })} />

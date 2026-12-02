@@ -653,6 +653,10 @@
  "rain_warning": "Åtvaring: vindauge ope medan det regnar",
  "rain_entity": "Regn frå di eiga vêrstasjon",
  "rain_entity_hint": "Ein regnsensor (på = regn) eller ein nedbørsintensitet (mm/h) frå vêrstasjonen din avgjer om det regnar ved huset – for regnvarselet og regnet i 3D. Utan val avgjer vêr-entiteten.",
+ "wind_speed_entity": "Vindfart frå di eiga vêrstasjon",
+ "wind_speed_entity_hint": "Ein vindsensor (km/t, m/s osv.) frå vêrstasjonen din for vinden i 3D. Utan val avgjer vêr-entiteten.",
+ "wind_bearing_entity": "Vindretning frå di eiga vêrstasjon",
+ "wind_bearing_entity_hint": "Ein sensor for vindretning (° eller himmelretning) frå vêrstasjonen din. Utan val avgjer vêr-entiteten.",
  "rain_ignore": "Ikkje regnvarsel",
  "rain_ignore_hint": "Dette vindauget kan stå ope i regn (t.d. under eit tak): ikkje regnvarsel for det, alle andre varslar framleis.",
  "outage_entity": "Meld straumbrot med",
@@ -2635,5 +2639,7 @@
  "settings_group_screens": "Skjermar",
  "settings_group_extensions": "Utvidingar",
  "settings_group_system": "System",
- "backup_connection_error": "Sambandet til Home Assistant vart brote under overføringa. Det er ikkje sikkerheitskopien det er noko gale med – last inn sida på nytt og prøv igjen."
+ "backup_connection_error": "Sambandet til Home Assistant vart brote under overføringa. Det er ikkje sikkerheitskopien det er noko gale med – last inn sida på nytt og prøv igjen.",
+ "illuminance_entity": "Belysningsstyrke frå di eiga vêrstasjon",
+ "illuminance_entity_hint": "Ein lysstyrkesensor (lux) frå vêrstasjonen din tilpassar lysstyrken på himmelen i 3D etter det verkelege ljoset ute."
 }

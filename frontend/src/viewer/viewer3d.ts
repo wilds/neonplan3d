@@ -57,6 +57,8 @@ import { circlePath, cleaningPath, crossesOutline, stepRobot, type RobotInfo, ty
 import { TRAIL_HOLD_MS, trailGeometry, trailOpacity } from "./robot-trail.ts";
 import { decorDelay, lowEndDevice, petDelay, SLOW_KEY, SLOW_SAMPLES, SLOW_WARMUP_MS, slowFrames } from "./pace.ts";
 import { SkyLayer } from "./sky.ts";
+import { Windsock } from "./windsock.ts";
+import { Leaves } from "./leaves.ts";
 import { lumenGlowScale } from "../markers.ts";
 
 export type { RobotInfo } from "./robot.ts";
@@ -315,6 +317,8 @@ export interface WeatherView {
   fog: number;
   cloud: number;
   wind: number;
+  wind_bearing?: number | null;
+  illuminance?: number | null;
   sky: [number, number, number];
   /** Whether the sun or moon disc shows. */
   disc?: boolean;
@@ -825,12 +829,15 @@ export class FloorplanViewer {
   private palette = { natural: false, cutTop: null as number | null, facade: null as number | null };
   private sun: SunState | null = null;
   private weather: WeatherView | null = null;
+  private illuminance: number | null = null;
   /** Rain streaks and snow flakes over the plot, the sun or moon disc in the sky. */
   private rain = new LineSegments(new Geometry(), new LineBasicMaterial({ color: 0x9fc8ff, transparent: true, opacity: 0.4, blending: AdditiveBlending, depthWrite: false }));
   private snow = new Points(new Geometry(), new PointsMaterial({ color: 0xf4f8ff, size: 0.14, transparent: true, opacity: 0.85, depthWrite: false }));
   /** Fog: soft swathes of ground mist drifting around the house (the fog behind it alone is hard to see, #990). */
   private mist = new Points(new Geometry(), new PointsMaterial({ color: 0xdde4f0, size: 13, transparent: true, opacity: 0.2, depthWrite: false, fog: false }));
   private skyDisc = new Mesh(new CircleGeometry(1, 28), new MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false }));
+  private windsock = new Windsock();
+  private leaves = new Leaves();
   private weatherBox = { x0: -10, x1: 10, z0: -10, z1: 10, y0: 0, y1: 8 };
   private weatherTimer: ReturnType<typeof setTimeout> | undefined;
   /** Fun pack "Winter & Christmas": how much snow lies on the roof (0 … 1), and its material. */
@@ -885,7 +892,9 @@ export class FloorplanViewer {
     (this.mist.material as PointsMaterial).map = this.haloTexture;
     this.skyDisc.visible = false;
     this.skyDisc.renderOrder = -1;
-    this.scene.add(this.rain, this.snow, this.mist, this.skyDisc, this.sunFx.group);
+    this.windsock.group.visible = false;
+    this.leaves.points.visible = false;
+    this.scene.add(this.rain, this.snow, this.mist, this.skyDisc, this.sunFx.group, this.windsock.group, this.leaves.points);
     this.controls = this.makeControls();
     // the real sky: a 2D canvas behind the 3D one (first in the host, so the look's own layers stay above it)
     this.sky = new SkyLayer(this.camera, () => this.lowQuality, () => this.mapEdge());
@@ -1980,6 +1989,13 @@ export class FloorplanViewer {
     this.invalidate();
   }
 
+  setIlluminance(illuminance: number | null): void {
+    if (this.illuminance === illuminance) return;
+    this.illuminance = illuminance;
+    this.placeRealSky();
+    this.invalidate();
+  }
+
   private applyWeather(): void {
     const w = this.weather;
     const on = !!w && !this.lowQuality;
@@ -1996,6 +2012,17 @@ export class FloorplanViewer {
     this.rain.visible = rainCount > 0;
     this.snow.visible = snowCount > 0;
     this.mist.visible = mistCount > 0;
+    const s = this.building?.settings;
+    const windVisual = on && !!s?.wind_indicator;
+    const windStyle = s?.wind_indicator_style ?? "both";
+    const showWindsock = windVisual && (windStyle === "both" || windStyle === "windsock");
+    const hasRain = rainCount > 0 || (w?.rain ?? 0) > 0.01;
+    const windSpeed = w?.wind ?? 0;
+    // Leaves only when: wind indicator active, style allows leaves, NOT raining, and wind is not very low (> 0.15)
+    const showLeaves = windVisual && (windStyle === "both" || windStyle === "leaves") && !hasRain && windSpeed > 0.15;
+    this.windsock.group.visible = showWindsock;
+    this.leaves.points.visible = showLeaves;
+    if (showWindsock) this.placeWindsock();
   }
 
   /** Swathes of mist around the house, low over the ground, none inside the house (#990). */
@@ -2057,33 +2084,67 @@ export class FloorplanViewer {
   /** Lets rain fall and snow drift; true while something moved. */
   private stepWeather(now: number): boolean {
     const w = this.weather;
-    if (!w || (!this.rain.visible && !this.snow.visible && !this.mist.visible)) {
+    const s = this.building?.settings;
+    const windVisual = !this.lowQuality && !!s?.wind_indicator;
+    const windStyle = s?.wind_indicator_style ?? "both";
+    const hasRain = this.rain.visible || (w?.rain ?? 0) > 0.01;
+    const leavesVis = windVisual && (windStyle === "both" || windStyle === "leaves") && !hasRain && (w?.wind ?? 0) > 0.15;
+    this.leaves.points.visible = leavesVis;
+
+    const windsockVis = this.windsock.group.visible;
+    if (!w || (!this.rain.visible && !this.snow.visible && !this.mist.visible && !windsockVis && !leavesVis)) {
       this.weatherLast = 0;
       return false;
+    }
+    const north = (this.building?.settings.north ?? 0) * DEG;
+    if (windsockVis) {
+      this.windsock.step(now, w.wind, w.wind_bearing, north);
     }
     const dt = this.weatherLast ? Math.min(0.1, (now - this.weatherLast) / 1000) : 0;
     this.weatherLast = now;
     if (!dt) return true;
+    if (leavesVis) {
+      this.leaves.step(dt, now, this.weatherBox, w.wind, w.wind_bearing, north);
+    }
     const b = this.weatherBox;
     const span = b.y1 - b.y0;
-    const drift = w.wind * 2.5;
+    // Wind drift speed: up to 9 m/s horizontal drift at full wind
+    const drift = w.wind * 9.0;
+    const bearing = w.wind_bearing ?? 270;
+    const rad = bearing * DEG + north;
+    const driftX = Math.sin(rad) * drift;
+    const driftZ = -Math.cos(rad) * drift;
+
     if (this.rain.visible) {
       const a = this.rain.geometry.getAttribute("position") as Float32BufferAttribute;
       const p = a.array as Float32Array;
-      const fall = (8 + 4 * w.rain) * dt;
+      const fallSpeed = 9 + 4 * w.rain;
+      const fall = fallSpeed * dt;
+      // Rain streak angle: bottom tilts forward matching trajectory vector (driftX, -fallSpeed, driftZ)
+      const streakLen = 0.45;
+      const streakDt = streakLen / fallSpeed;
+      const streakDx = driftX * streakDt;
+      const streakDz = driftZ * streakDt;
+
       for (let i = 0; i < p.length; i += 6) {
         let y = p[i + 1] - fall;
-        let x = p[i] + drift * dt;
+        let x = p[i] + driftX * dt;
+        let z = p[i + 2] + driftZ * dt;
         if (y < b.y0) {
           y += span;
           x = b.x0 + Math.random() * (b.x1 - b.x0);
+          z = b.z0 + Math.random() * (b.z1 - b.z0);
         }
         if (x > b.x1) x -= b.x1 - b.x0;
+        else if (x < b.x0) x += b.x1 - b.x0;
+        if (z > b.z1) z -= b.z1 - b.z0;
+        else if (z < b.z0) z += b.z1 - b.z0;
         p[i] = x;
         p[i + 1] = y;
-        p[i + 3] = x - drift * 0.05;
-        p[i + 4] = y - 0.45;
-        p[i + 5] = p[i + 2];
+        p[i + 2] = z;
+        p[i + 3] = x + streakDx;
+        p[i + 4] = y - streakLen;
+        p[i + 5] = z + streakDz;
       }
       a.needsUpdate = true;
     }
@@ -2091,16 +2152,24 @@ export class FloorplanViewer {
       const a = this.snow.geometry.getAttribute("position") as Float32BufferAttribute;
       const p = a.array as Float32Array;
       const t = now / 1000;
+      const snowDriftX = driftX * 0.45;
+      const snowDriftZ = driftZ * 0.45;
       for (let i = 0; i < p.length; i += 3) {
         let y = p[i + 1] - (0.9 + 0.6 * w.snow) * dt;
-        let x = p[i] + (drift + Math.sin(t + i) * 0.4) * dt;
+        let x = p[i] + (snowDriftX + Math.sin(t + i) * 0.4) * dt;
+        let z = p[i + 2] + (snowDriftZ + Math.cos(t + i) * 0.4) * dt;
         if (y < b.y0) {
           y += span;
           x = b.x0 + Math.random() * (b.x1 - b.x0);
+          z = b.z0 + Math.random() * (b.z1 - b.z0);
         }
         if (x > b.x1) x -= b.x1 - b.x0;
+        else if (x < b.x0) x += b.x1 - b.x0;
+        if (z > b.z1) z -= b.z1 - b.z0;
+        else if (z < b.z0) z += b.z1 - b.z0;
         p[i] = x;
         p[i + 1] = y;
+        p[i + 2] = z;
       }
       a.needsUpdate = true;
     }
@@ -2110,16 +2179,22 @@ export class FloorplanViewer {
       const p = a.array as Float32Array;
       const t = now / 1000;
       const creep = 0.12 + drift * 0.12;
+      const creepX = drift > 0 ? (driftX / drift) * creep : creep;
+      const creepZ = drift > 0 ? (driftZ / drift) * creep : 0;
       for (let i = 0; i < p.length; i += 3) {
-        let x = p[i] + creep * dt;
-        const z = p[i + 2] + Math.sin(t * 0.3 + i) * 0.05 * dt;
+        let x = p[i] + creepX * dt;
+        let z = p[i + 2] + creepZ * dt + Math.sin(t * 0.3 + i) * 0.05 * dt;
         if (x > b.x1 + 3) x = b.x0 - 3;
+        else if (x < b.x0 - 3) x = b.x1 + 3;
+        if (z > b.z1 + 3) z = b.z0 - 3;
+        else if (z < b.z0 - 3) z = b.z1 + 3;
         p[i] = x;
         p[i + 2] = z;
       }
       a.needsUpdate = true;
     }
-    return true;
+    const moving = this.rain.visible || this.snow.visible || this.mist.visible || leavesVis || (windsockVis && w.wind > 0.01);
+    return moving;
   }
 
   /** The sun by day, the moon by night: a disc far out along its direction, paler under clouds. */
@@ -2726,6 +2801,8 @@ export class FloorplanViewer {
       o.geometry.dispose();
       (o.material as Material).dispose();
     }
+    this.windsock.dispose();
+    this.leaves.dispose();
     this.sunFx.dispose();
     this.resizeObserver.disconnect();
     this.intersection?.disconnect();
@@ -2865,10 +2942,11 @@ export class FloorplanViewer {
     // the sunset's glow and clouds over it
     const mode = style.natural && !style.dim ? "full" : "overlay";
     const w = this.weather;
+    const illuminance = this.illuminance ?? w?.illuminance ?? null;
     const now = new Date();
     const input = off
       ? null
-      : { sun: this.sun, north: b.settings.north ?? 0, cloud: w?.cloud ?? 0, wind: w?.wind ?? 0, mode: mode as "full" | "overlay", date: now };
+      : { sun: this.sun, north: b.settings.north ?? 0, cloud: w?.cloud ?? 0, wind: w?.wind ?? 0, wind_bearing: w?.wind_bearing, illuminance, mode: mode as "full" | "overlay", date: now };
     // set again only when something changed (the minute keeps the stars turning and the moon's phase current)
     const key = input ? JSON.stringify({ ...input, date: Math.floor(now.getTime() / 60_000), q: this.lowQuality }) : "off";
     if (key === this.skyKey) return;
@@ -3708,6 +3786,7 @@ export class FloorplanViewer {
     this.scene.add(wins);
     this.roof = { group, parts, below, solid, lines, glass, live, lives, wins, winSolid, winLines, winGlass, roofWinGlass };
     this.placeRoof();
+    this.placeWindsock();
   }
 
   /** How far the roof floats above its walls while it fades: none at all once it is fully shown (#556). */
@@ -5297,6 +5376,51 @@ export class FloorplanViewer {
     const span = GROUND_CELLS * Math.ceil((Math.max(s.x, s.z) + 16) / GROUND_CELLS);
     this.ground.scale.set(span, span, 1);
     this.ground.position.set(c.x, y - SLAB - 0.02, c.z);
+    this.placeWindsock();
+  }
+
+  private placeWindsock(): void {
+    if (!this.windsock.group.visible) return;
+    const box = new Box3();
+    let groundY = 0;
+    for (const fv of this.floors) {
+      groundY = Math.min(groundY, fv.floor.elevation + Math.min(0, fv.ty));
+      for (const room of fv.floor.rooms) {
+        for (const [x, z] of room.points) {
+          box.expandByPoint(new Vector3(x, fv.floor.elevation, z));
+          box.expandByPoint(new Vector3(x, fv.floor.elevation + fv.floor.height, z));
+        }
+      }
+      for (const a of fv.floor.outdoor ?? []) {
+        for (const [x, z] of a.points) {
+          box.expandByPoint(new Vector3(x, fv.floor.elevation, z));
+        }
+      }
+    }
+    if (box.isEmpty()) box.set(new Vector3(-4, 0, -4), new Vector3(4, 2.5, 4));
+
+    const pos = this.building?.settings.wind_indicator_position ?? "front_left";
+    let x = box.min.x - 1.2;
+    let z = box.max.z + 1.2;
+    let y = groundY;
+    let onRoof = false;
+
+    if (pos === "front_right") {
+      x = box.max.x + 1.2;
+      z = box.max.z + 1.2;
+    } else if (pos === "back_left") {
+      x = box.min.x - 1.2;
+      z = box.min.z - 1.2;
+    } else if (pos === "back_right") {
+      x = box.max.x + 1.2;
+      z = box.min.z - 1.2;
+    } else if (pos === "roof") {
+      x = (box.min.x + box.max.x) / 2;
+      z = (box.min.z + box.max.z) / 2;
+      y = box.max.y;
+      onRoof = true;
+    }
+    this.windsock.place(x, y, z, onRoof);
   }
 
   /** Camera distance at which a box of this size fits the view (bounding sphere against the narrower field of view). */

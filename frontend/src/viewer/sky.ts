@@ -14,6 +14,10 @@ export interface SkyInput {
   /** Cloud cover 0…1 and wind 0…1 (only with the weather outside; otherwise 0). */
   cloud: number;
   wind: number;
+  /** Wind direction (degrees). */
+  wind_bearing?: number | null;
+  /** Normalized outdoor illuminance 0…1 (from weather station). */
+  illuminance?: number | null;
   /** "full": the sky paints its own colours (light and natural looks); "overlay": only stars, moon, glow and clouds over the look's own sky (neon). */
   mode: "full" | "overlay";
   date: Date;
@@ -37,9 +41,9 @@ export function sunsetGlow(elevation: number | null): number {
   return clamp01(1 - Math.abs(elevation - 1) / 9);
 }
 
-/** Zenith and horizon colour for the sun's elevation, greyed by clouds. */
-export function skyColors(elevation: number | null, cloud: number): { zenith: RGB; horizon: RGB } {
-  const day = dayLight(elevation);
+/** Zenith and horizon colour for the sun's elevation (or explicit day factor from illuminance), greyed by clouds. */
+export function skyColors(elevation: number | null, cloud: number, dayFactor?: number | null): { zenith: RGB; horizon: RGB } {
+  const day = typeof dayFactor === "number" ? dayFactor : dayLight(elevation);
   const glow = sunsetGlow(elevation);
   const night: [RGB, RGB] = [
     [6, 10, 24],
@@ -133,7 +137,11 @@ export class SkyLayer {
 
   /** Twinkling stars and drifting clouds: a few pictures per second, never on the tablet level or in a hidden tab. */
   private animate(): void {
-    const moving = !!this.input && !this.still() && (this.input.cloud > 0.05 || dayLight(this.input.sun?.elevation ?? null) < 0.4);
+    const el = this.input?.sun?.elevation ?? null;
+    const day = typeof this.input?.illuminance === "number"
+      ? (el === null || el <= -8 ? 0 : this.input.illuminance * clamp01((el + 8) / 10))
+      : dayLight(el);
+    const moving = !!this.input && !this.still() && (this.input.cloud > 0.05 || day < 0.4);
     if (moving && !this.timer) {
       this.timer = setInterval(() => {
         if (!document.hidden) this.draw();
@@ -187,14 +195,16 @@ export class SkyLayer {
     ctx.clearRect(0, 0, w, h);
     const t = (performance.now() - this.t0) / 1000;
     const el = input.sun?.elevation ?? null;
-    const day = dayLight(el);
+    const day = typeof input.illuminance === "number"
+      ? (el === null || el <= -8 ? 0 : input.illuminance * clamp01((el + 8) / 10))
+      : dayLight(el);
     const glow = sunsetGlow(el);
     const fr = this.frame(h, input.mode === "overlay");
     // on a whole pixel: the sky above and the haze below are two fills that meet here, and between two pixels each
     // covered its part of the row only – the background showed through as a thin line across the picture (#1305)
     const horizonY = Math.round(fr.horizonY);
     if (input.mode === "full") {
-      const { zenith, horizon } = skyColors(el, input.cloud);
+      const { zenith, horizon } = skyColors(el, input.cloud, day);
       const g = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizonY));
       g.addColorStop(0, css(zenith));
       g.addColorStop(1, css(horizon));

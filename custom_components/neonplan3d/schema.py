@@ -445,6 +445,18 @@ FURNITURE_SCHEMA = vol.Schema(
                 }
             ),
         ),
+        # weather station furniture: glass card visibility and optional per-station sensor overrides
+        vol.Optional("weather_card"): bool,
+        vol.Optional("rain_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("wind_speed_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("wind_bearing_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("illuminance_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("temp_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("humidity_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("wind_gust_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("rain_total_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("solar_radiation_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("uv_index_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
         # a module's own data for this item
         vol.Optional("mods"): _MODULE_DATA,
     },
@@ -1013,6 +1025,12 @@ SETTINGS_SCHEMA = vol.Schema(
         vol.Optional("rain_warning", default=True): bool,
         # rain from an own weather station (a rain sensor or rain rate) instead of the weather entity
         vol.Optional("rain_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("wind_speed_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("wind_bearing_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("illuminance_entity", default=None): vol.Any(None, vol.All(str, vol.Length(max=255))),
+        vol.Optional("wind_indicator", default=False): bool,
+        vol.Optional("wind_indicator_style", default=None): vol.Any(None, vol.In(["both", "windsock", "leaves"])),
+        vol.Optional("wind_indicator_position", default=None): vol.Any(None, vol.In(["front_left", "front_right", "back_left", "back_right", "roof"])),
         # warnings name the device after the room
         vol.Optional("alert_names", default=True): bool,
         vol.Optional("alert_unavailable", default=False): bool,

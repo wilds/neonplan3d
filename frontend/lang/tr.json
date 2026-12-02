@@ -828,6 +828,10 @@
  "rain_warning": "Uyarı: yağmur yağarken pencere açık",
  "rain_entity": "Kendi hava istasyonundan yağmur",
  "rain_entity_hint": "Bir yağmur sensörü (açık = yağmur) ya da hava istasyonundan yağış şiddeti (mm/sa), evde yağmur yağıp yağmadığını belirler – yağmur uyarısı ve 3D'deki yağmur için. Seçim yoksa hava durumu varlığı karar verir.",
+ "wind_speed_entity": "Kendi hava istasyonundan rüzgar hızı",
+ "wind_speed_entity_hint": "Hava istasyonundan rüzgar hızı sensörü (km/sa, m/s vb.) 3D'deki rüzgar için. Seçim yoksa hava durumu varlığı karar verir.",
+ "wind_bearing_entity": "Kendi hava istasyonundan rüzgar yönü",
+ "wind_bearing_entity_hint": "Hava istasyonundan rüzgar yönü sensörü (° veya ana yön). Seçim yoksa hava durumu varlığı karar verir.",
  "rain_ignore": "Yağmur uyarısı yok",
  "rain_ignore_hint": "Bu pencere yağmurda açık kalabilir (ör. saçak altında): bu pencere için yağmur uyarısı verilmez, diğerleri uyarmaya devam eder.",
  "outage_entity": "Kesinti bildiren varlık",
@@ -2635,5 +2639,7 @@
  "settings_group_screens": "Ekranlar",
  "settings_group_extensions": "Eklentiler",
  "settings_group_system": "Sistem",
- "backup_connection_error": "Aktarım sırasında Home Assistant bağlantısı koptu. Sorun yedekte değil – lütfen sayfayı yeniden yükle ve tekrar dene."
+ "backup_connection_error": "Aktarım sırasında Home Assistant bağlantısı koptu. Sorun yedekte değil – lütfen sayfayı yeniden yükle ve tekrar dene.",
+ "illuminance_entity": "Kendi hava istasyonundan aydınlık seviyesi",
+ "illuminance_entity_hint": "Hava istasyonundan bir aydınlık sensörü (lüks), 3D gökyüzü parlaklığını dışarıdaki gerçek ışığa göre ayarlar."
 }
