@@ -13,6 +13,7 @@ import { fetchImage, getLicense, importPack, listHistory, restoreSnapshot, store
 import { copyFloor, download, exportFile, parseExport } from "../transfer.ts";
 import { carEntities, type CarEntities, areaEntities, autoPlace, colorCapable, findSensorRoom, hiddenInHa, CLIMATE_CLASSES, defaultHeight, entityName, entityAreaId, furnitureEntities, groupByDevice, hasScreen, isMediaFurniture, isPlaceable, isRoomClimateSensor, kindOf, openingEntities, otherAreaEntities, pictureRuleMatches, roomClimateSensors, roomPanelEntities, unassignedEntities, windowPosition, type ClimateKey } from "../devices.ts";
 import { furnitureSymbol } from "./furniture2d.ts";
+import { DEFAULT_STAIR, STAIR_BUILDS, STAIR_OPENINGS, STAIR_RAILS, STAIR_SHAPES, STAIR_SIZES, stairConfig, stairLayout, treadCentre, type StairConfig, type StairShape } from "../geometry/stairs.ts";
 import { clipConvex, netRoomArea } from "../geometry/area.ts";
 import { areaText, formatImperial, lengthText, lengthUnit, parseLength, unitLabel, type LengthUnit } from "../units.ts";
 import { closeGaps, straightenEdges, suggestedThickness } from "../geometry/gaps.ts";
@@ -193,7 +194,7 @@ const MAX_MOUNT_Y = 10;
 /** How far below the floor a piece outside the rooms may stand: steps down to a sunken terrace (#897). */
 const MIN_MOUNT_Y_OUT = -5;
 
-type Tool = "select" | "rect" | "polygon" | "measure" | "opening" | "furniture" | "outdoor" | "hole" | "wall" | "roof" | "energy" | "alarm" | "pool" | "led_strip" | "irrigation";
+type Tool = "select" | "rect" | "polygon" | "measure" | "opening" | "furniture" | "outdoor" | "hole" | "stairs" | "wall" | "roof" | "energy" | "alarm" | "pool" | "led_strip" | "irrigation";
 
 type Drag =
   | { kind: "pan"; last: [number, number] }
@@ -208,7 +209,7 @@ type Drag =
   | { kind: "aimFurn"; furnId: string; base: Building; moved: boolean }
   | { kind: "resize"; id: string; corner: [1 | -1, 1 | -1]; base: Building; moved: boolean; grab?: Vec2 }
   | { kind: "room"; roomId: string; start: Vec2; startScreen: [number, number]; base: Building; moved: boolean }
-  | { kind: "rect"; start: Vec2; end: Vec2; outdoor?: boolean; hole?: boolean; roof?: boolean }
+  | { kind: "rect"; start: Vec2; end: Vec2; outdoor?: boolean; hole?: boolean; stairs?: boolean; roof?: boolean }
   | { kind: "roofmove"; id: string; start: Vec2; startScreen: [number, number]; base: Building; moved: boolean }
   | { kind: "solarturn"; id: string; base: Building; moved: boolean }
   | { kind: "solarmove"; id: string; start: Vec2; startScreen: [number, number]; base: Building; moved: boolean; grab: { du: number; ds: number } | null; win?: boolean }
@@ -1940,9 +1941,9 @@ export class Fp3dEditor extends LitElement {
       return;
     }
     const drawsPool = this._tool === "pool" && !this._pipeMode;
-    if (this._tool === "rect" || ((this._tool === "outdoor" || drawsPool) && !this._outdoorFree) || this._tool === "hole") {
+    if (this._tool === "rect" || ((this._tool === "outdoor" || drawsPool) && !this._outdoorFree) || this._tool === "hole" || this._tool === "stairs") {
       const start = this.snap(world, undefined, e.altKey);
-      this.drag = { kind: "rect", start, end: start, outdoor: this._tool === "outdoor" || drawsPool, hole: this._tool === "hole" };
+      this.drag = { kind: "rect", start, end: start, outdoor: this._tool === "outdoor" || drawsPool, hole: this._tool === "hole", stairs: this._tool === "stairs" };
       return;
     }
     if (this._tool === "polygon" || this._tool === "measure" || this._tool === "led_strip" || ((this._tool === "outdoor" || drawsPool) && this._outdoorFree)) {
@@ -2843,6 +2844,7 @@ export class Fp3dEditor extends LitElement {
           const pts: Vec2[] = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
           if (drag.outdoor) this.addOutdoor(pts);
           else if (drag.hole) this.addHole(lo, hi);
+          else if (drag.stairs) this.addStairs(lo, hi);
           else if (drag.roof) this.addRoofSection(lo, hi);
           else this.addRoom(pts);
         }
@@ -3234,6 +3236,31 @@ export class Fp3dEditor extends LitElement {
     this.change((_, floor) => floor.furniture.push(item));
     this.selectItem("furniture", item.id);
     // the tool stays: the next one is placed right away (Esc or "Select" ends it)
+  }
+
+  /** A shaped stair filling the dragged rectangle, running along its long side; its form opens to pick the shape. */
+  private addStairs(lo: Vec2, hi: Vec2): void {
+    const floor = this.floor;
+    if (!floor) return;
+    const above = this._doc.floors.filter((f) => f.elevation > floor.elevation).sort((p, q) => p.elevation - q.elevation)[0];
+    const h = round(above ? above.elevation - floor.elevation : floor.height + 0.25);
+    const [width, depth] = [hi[0] - lo[0], hi[1] - lo[1]];
+    const across = width > depth * 1.2;
+    const item: Furniture = {
+      id: uid("furniture"),
+      type: "stairs",
+      x: round((lo[0] + hi[0]) / 2),
+      z: round((lo[1] + hi[1]) / 2),
+      rotation: across ? 90 : 0,
+      w: Math.round((across ? depth : width) * 1000) / 1000,
+      d: Math.round((across ? width : depth) * 1000) / 1000,
+      h,
+      variant: null,
+      stair: { ...DEFAULT_STAIR },
+    };
+    this.change((_, f) => f.furniture.push(item));
+    this.selectItem("furniture", item.id);
+    this._tool = "select";
   }
 
   private addOutdoor(points: Vec2[]): void {
@@ -6043,7 +6070,7 @@ export class Fp3dEditor extends LitElement {
       const b = bounds(room.points);
       rotation = (a && c ? Math.abs(c[1] - a[1]) > Math.abs(c[0] - a[0]) : b.x1 - b.x0 > b.z1 - b.z0) ? 90 : 0;
     }
-    const item: Furniture = { id: uid("furniture"), type, x: round(x), z: round(z), rotation, w, d, h, variant: null, ...(mirror ? { mirror: true } : {}) };
+    const item: Furniture = { id: uid("furniture"), type, x: round(x), z: round(z), rotation, w, d, h, variant: null, ...(mirror ? { mirror: true } : {}), ...(type === "stairs" ? { stair: { ...DEFAULT_STAIR } } : {}) };
     this.change((_, f) => f.furniture.push(item));
     this.selectItem("furniture", item.id);
     // small items are easy to lose in a large plan: bring the new one into view
@@ -6777,6 +6804,7 @@ export class Fp3dEditor extends LitElement {
           { tool: "wall", label: this.t("tool_wall") },
           { tool: "led_strip", label: this.t("furn_led_strip") },
           { tool: "opening", label: this.t("tool_opening") },
+          { tool: "stairs", label: this.t("tool_stairs") },
           { tool: "hole", label: this.t("tool_hole") },
           { tool: "roof", label: this.t("tool_roof") },
         ],
@@ -11726,7 +11754,7 @@ export class Fp3dEditor extends LitElement {
       return svg`${IRRIGATION_SPRINKLER_TYPES.has(f.type) ? this.renderSprinklerWedge(f, sel) : nothing}<g data-furniture=${f.id} class=${`fp3d-furn${sel || member ? " fp3d-furn-sel" : ""}${lit ? " fp3d-furn-lit" : ""}${f.show_if?.entity && !furnitureShown(this.hass, f) ? " fp3d-furn-away" : ""}${(ENERGY_DEVICES as readonly string[]).includes(f.type) ? " fp3d-energy-item" : ""}`}>
         <g transform="translate(${cx} ${cy}) rotate(${f.rotation}) scale(${f.mirror ? -k : k} ${k})">
           <rect class="fp3d-furn-body" x=${-f.w / 2} y=${-f.d / 2} width=${f.w} height=${f.d} />
-          <g class="fp3d-furn-sym">${furnitureSymbol(f.type, f.w, f.d)}</g>
+          <g class="fp3d-furn-sym">${furnitureSymbol(f.type, f.w, f.d, undefined, f)}</g>
           <line class="fp3d-furn-front" x1=${-f.w / 2} y1=${f.d / 2} x2=${f.w / 2} y2=${f.d / 2} />
         </g>
         ${big ? svg`<text x=${cx} y=${cy + 4}>${furnitureName(this.hass, f.type)}</text>` : nothing}
@@ -13132,6 +13160,88 @@ export class Fp3dEditor extends LitElement {
     </div>`;
   }
 
+  /** Rise, average going on the walking line and the step measure (2 × rise + going) in metres. */
+  private stairMeasures(item: Pick<Furniture, "w" | "d" | "h" | "stair">): { rise: number; going: number; measure: number; steps: number } {
+    const layout = stairLayout(stairConfig(item), item.w, item.d, item.h);
+    const walk = layout.treads.map(treadCentre);
+    let length = 0;
+    for (let i = 1; i < walk.length; i++) length += Math.hypot(walk[i][0] - walk[i - 1][0], walk[i][1] - walk[i - 1][1]);
+    const going = walk.length > 1 ? length / (walk.length - 1) : 0;
+    return { rise: layout.rise, going, measure: 2 * layout.rise + going, steps: layout.steps };
+  }
+
+  /** A tiny picture of a stair shape for its button. */
+  private stairShapeIcon(shape: StairShape): TemplateResult {
+    const [w, d] = STAIR_SIZES[shape];
+    const layout = stairLayout({ ...DEFAULT_STAIR, shape }, w, d, 2.8);
+    const s = 26 / Math.max(w, d);
+    return html`<svg viewBox="-14 -14 28 28" width="28" height="28" aria-hidden="true">
+      ${layout.treads.map((t) => svg`<polygon points=${t.poly.map(([x, z]) => `${x * s},${z * s}`).join(" ")} fill=${t.landing ? "currentColor" : "none"} fill-opacity="0.25" stroke="currentColor" stroke-width="0.8" />`)}
+    </svg>`;
+  }
+
+  private renderStairForm(item: Furniture): TemplateResult {
+    const admin = this.isAdmin;
+    const cfg = stairConfig(item);
+    const set = (patch: Partial<StairConfig>) => this.updateFurniture({ stair: { ...cfg, ...patch } });
+    const turned = cfg.shape !== "straight";
+    const pickShape = (shape: StairShape) => {
+      const [w, d] = STAIR_SIZES[shape];
+      this.updateFurniture({ stair: { ...cfg, shape, run_width: null }, w, d });
+    };
+    const below = this.floor ? this._doc.floors.filter((f) => f.elevation < this.floor!.elevation).sort((p, q) => q.elevation - p.elevation)[0] : undefined;
+    const above = this.floor ? this._doc.floors.filter((f) => f.elevation > this.floor!.elevation).sort((p, q) => p.elevation - q.elevation)[0] : undefined;
+    const toggleDown = (down: boolean) => {
+      // the height follows the floor it leads to, when that floor is drawn
+      const target = down ? (below && this.floor ? this.floor.elevation - below.elevation : null) : above && this.floor ? above.elevation - this.floor!.elevation : null;
+      this.updateFurniture({ stair: { ...cfg, down }, ...(target ? { h: Math.round(target * 1000) / 1000 } : {}) });
+    };
+    const m = this.stairMeasures(item);
+    const cm = (v: number) => formatNumber(this.hass, v * 100, 1);
+    // DIN 18065 / the usual rule: the step measure 2 × rise + going should lie between 59 and 65 cm, the rise not above 21 cm
+    const comfortable = m.measure >= 0.59 && m.measure <= 0.65 && m.rise <= 0.21;
+    const sel = <T extends string>(label: string, value: T, options: readonly (readonly [T, string])[], onChange: (v: T) => void, wide = false, title?: string) => html`<label
+      class=${wide ? "fp3d-field fp3d-wide" : "fp3d-field"}
+      title=${title ?? nothing}
+      >${label}
+      <select ?disabled=${!admin} @change=${(e: Event) => onChange((e.target as HTMLSelectElement).value as T)}>
+        ${options.map(([v, text]) => html`<option value=${v} ?selected=${v === value}>${text}</option>`)}
+      </select></label
+    >`;
+    return html`<div class="fp3d-form">
+      <div class="fp3d-field fp3d-wide">
+        <span>${this.t("stair_shape")}</span>
+        <div class="fp3d-swatches fp3d-stair-shapes" role="radiogroup" aria-label=${this.t("stair_shape")}>
+          ${STAIR_SHAPES.map(
+            (shape) => html`<button type="button" class="fp3d-btn fp3d-stair-shape" role="radio" aria-checked=${shape === cfg.shape} title=${this.t(`stair_shape_${shape}` as I18nKey)} ?disabled=${!admin} @click=${() => pickShape(shape)}>
+              ${this.stairShapeIcon(shape)}<span>${this.t(`stair_shape_${shape}` as I18nKey)}</span>
+            </button>`,
+          )}
+        </div>
+      </div>
+      ${turned ? sel(this.t("stair_turn"), cfg.turn, [["left", this.t("stair_turn_left")], ["right", this.t("stair_turn_right")]] as const, (turn) => set({ turn })) : nothing}
+      ${sel(this.t("stair_build"), cfg.build, STAIR_BUILDS.map((b) => [b, this.t(`stair_build_${b}` as I18nKey)] as const), (build) => set({ build }))}
+      ${cfg.build !== "solid"
+        ? html`<label class="fp3d-check"><input type="checkbox" .checked=${cfg.risers} ?disabled=${!admin} @change=${(e: Event) => set({ risers: (e.target as HTMLInputElement).checked })} /> ${this.t("stair_risers")}</label>`
+        : nothing}
+      ${this.num(this.t("stair_steps"), cfg.steps ?? m.steps, (v) => set({ steps: Math.round(Math.min(40, Math.max(2, v))) }), 1, 2)}
+      ${cfg.steps != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => set({ steps: null })}>${this.t("height_auto")}</button>` : nothing}
+      ${turned && cfg.shape !== "spiral"
+        ? html`${this.len(this.t("stair_run_width"), cfg.run_width ?? stairLayout(cfg, item.w, item.d, item.h).flight, (v) => set({ run_width: Math.max(0.4, v) }), 0.01, 0.4)}
+          ${cfg.run_width != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => set({ run_width: null })}>${this.t("height_auto")}</button>` : nothing}`
+        : nothing}
+      ${sel(this.t("stair_rail"), cfg.rail, STAIR_RAILS.map((r) => [r, this.t(`stair_rail_${r}` as I18nKey)] as const), (rail) => set({ rail }))}
+      <label class="fp3d-check fp3d-wide" title=${this.t("stair_down_hint")}>
+        <input type="checkbox" .checked=${cfg.down} ?disabled=${!admin} @change=${(e: Event) => toggleDown((e.target as HTMLInputElement).checked)} /> ${this.t("stair_down")}
+      </label>
+      ${sel(this.t("stair_opening"), cfg.opening, STAIR_OPENINGS.map((o) => [o, this.t(`stair_opening_${o}` as I18nKey)] as const), (opening) => set({ opening }), true, this.t("stair_opening_hint"))}
+      <p class="fp3d-sub fp3d-wide ${comfortable ? "" : "fp3d-pack-error"}">
+        ${this.t("stair_measures", { steps: m.steps, rise: cm(m.rise), going: cm(m.going), measure: cm(m.measure) })} ${comfortable ? "✓" : `– ${this.t("stair_uncomfortable")}`}
+      </p>
+      <p class="fp3d-sub fp3d-wide">${this.t(cfg.down ? "stair_down_note" : cfg.opening === "headroom" ? "stair_up_note" : "stair_up_note_plain")}</p>
+    </div>`;
+  }
+
   /**
    * 🎨 Finish: own colours for wood, fabric and fronts (homely styles), as swatches for the roles the item is built
    * from; "for all the same" gives every item of this kind in the plan the same finish.
@@ -13471,7 +13581,10 @@ export class Fp3dEditor extends LitElement {
           : nothing}
       </div>
       ${this.renderFinish(f)} ${this.renderLiveSlots(f)}
-      ${f.type === "stairs" ? html`<p class="fp3d-sub">${this.t("stairs_hint")}</p>` : nothing}
+      ${f.type === "stairs" && !f.stair
+        ? html`<p class="fp3d-sub">${this.t("stairs_hint")}</p>${admin ? html`<div class="fp3d-actions"><button class="fp3d-btn fp3d-primary" title=${this.t("stair_upgrade_hint")} @click=${() => this.updateFurniture({ stair: { ...DEFAULT_STAIR } })}>${this.t("stair_upgrade")}</button></div>` : nothing}`
+        : nothing}
+      ${f.type === "stairs" && f.stair ? this.renderStairForm(f) : nothing}
       ${f.type === "stairs_u" ? html`<p class="fp3d-sub">${this.t("stairs_u_hint")}</p>` : nothing}
       ${f.type === "stairwell"
         ? html`<p class="fp3d-sub">${this.t("stairwell_hint")}</p>
@@ -16955,6 +17068,26 @@ export class Fp3dEditor extends LitElement {
         border: 1px solid var(--fp3d-line);
         cursor: pointer;
       }
+      .fp3d-stair-shapes {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+      }
+      .fp3d-stair-shape {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 2px;
+        padding: 6px 4px;
+        font-size: 11px;
+        line-height: 1.2;
+        text-align: center;
+      }
+      .fp3d-stair-shape[aria-checked="true"] {
+        border-color: var(--fp3d-accent);
+        color: var(--fp3d-accent);
+        box-shadow: 0 0 0 1px var(--fp3d-accent) inset;
+      }
       .fp3d-3d-bar {
         position: absolute;
         left: 50%;
@@ -17377,6 +17510,9 @@ export class Fp3dEditor extends LitElement {
       .fp3d-furn-sym .fp3d-sym-strong {
         stroke: var(--fp3d-accent);
         stroke-width: 2;
+      }
+      .fp3d-furn-sym .fp3d-sym-dash {
+        stroke-dasharray: 6 4;
       }
       .fp3d-out polygon {
         fill: rgba(91, 124, 255, 0.06);

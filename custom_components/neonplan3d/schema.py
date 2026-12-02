@@ -254,6 +254,21 @@ WASTE_KINDS = ["rest", "bio", "paper", "plastic", "glass", "garden", "recycling"
 # digital picture frames: what a frame's face shows
 FRAME_KINDS = ["calendar", "camera", "media", "person", "photo", "weather", "todo", "board", "persons"]
 
+# shaped stairs: straight, winding (quarter/half), L/U with landing, or spiral
+_STAIR_SCHEMA = vol.Schema(
+    {
+        vol.Optional("shape"): vol.In(["straight", "quarter", "l", "half", "u", "spiral"]),
+        vol.Optional("turn"): vol.In(["left", "right"]),
+        vol.Optional("build"): vol.In(["solid", "stringer", "mono", "cantilever"]),
+        vol.Optional("risers"): bool,
+        vol.Optional("steps"): vol.Any(None, vol.All(int, vol.Range(min=2, max=40))),
+        vol.Optional("run_width"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.4, max=5.0))),
+        vol.Optional("down"): bool,
+        vol.Optional("rail"): vol.In(["none", "left", "right", "both"]),
+        vol.Optional("opening"): vol.In(["headroom", "full", "none"]),
+    }
+)
+
 FURNITURE_SCHEMA = vol.Schema(
     {
         vol.Required("id"): _ID,
@@ -324,6 +339,8 @@ FURNITURE_SCHEMA = vol.Schema(
         vol.Optional("fan"): vol.Any(None, vol.All(str, vol.Length(max=255))),
         # mirrored left-right
         vol.Optional("mirror", default=False): bool,
+        # shaped stairs: shape, turn, build, risers, step count, flight width, leading down, railing, ceiling opening
+        vol.Optional("stair"): vol.Any(None, _STAIR_SCHEMA),
         # awning: the fabric's fall (degrees), the valance, a position sensor, its run time and the other direction
         vol.Optional("awning_pitch", default=None): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=80))),
         vol.Optional("awning_valance", default=True): bool,

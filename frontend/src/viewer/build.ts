@@ -16,6 +16,7 @@ import { furnitureFootprint, GANG_TYPES, groundLevel, isLamp, pointInPolygon, po
 import { freeWallRoomLeft, generateWalls, locateOpening, openingHost, placeWallPlate, slopeTop, wallContinuation, type Wall } from "../geometry/walls.ts";
 import { clipConvex, isConvex } from "../geometry/area.ts";
 import { holeInRoom, insetHole, mergeHoles } from "../geometry/holes.ts";
+import { isShapedStair, stairOpeningInPlan } from "../geometry/stairs.ts";
 import { pushFurniture } from "./furniture.ts";
 import { mountBase, packItem, type PackItem } from "../packs.ts";
 import { fitParts } from "../pack-scale.ts";
@@ -982,17 +983,22 @@ export function stairHoles(floors: readonly Floor[], floor: Floor): Vec2[][] {
 
 /** The openings of a floor one by one (each convex), for cutting them room by room before merging them. */
 export function stairHoleParts(floors: readonly Floor[], floor: Floor): Vec2[][] {
-  // a stairwell opening placed on this floor cuts its floor; stairs below that reach up here do too
-  const own = floor.furniture.filter((f) => f.type === "stairwell").map(furnitureFootprint);
+  // a stairwell opening placed on this floor (or a shaped stair leading down from it) cuts its floor; stairs below that reach up here do too
+  const own = [
+    ...floor.furniture.filter((f) => f.type === "stairwell").map(furnitureFootprint),
+    ...floor.furniture.filter((f) => isShapedStair(f) && f.stair?.down).map(stairOpeningInPlan),
+  ].filter((ring) => ring.length >= 3);
   const below = floors.filter((f) => f.elevation < floor.elevation).sort((p, q) => q.elevation - p.elevation)[0];
   if (!below) return own;
   const stairs = below.furniture
-    .filter((f) => (STAIR_TYPES.has(f.type) || packItem(f.type)?.hole) && below.elevation + f.h >= floor.elevation - 0.3)
+    .filter((f) => (STAIR_TYPES.has(f.type) || packItem(f.type)?.hole) && !(isShapedStair(f) && f.stair?.down) && below.elevation + f.h >= floor.elevation - 0.3)
     .flatMap((f) => {
+      if (isShapedStair(f)) return [stairOpeningInPlan(f)];
       if (f.type === "stairs_u") return uStairHole(f);
       const item = packItem(f.type);
       return item?.hole ? packStairHole(f, item) : [furnitureFootprint(f)];
-    });
+    })
+    .filter((ring) => ring.length >= 3);
   // overlapping openings become one outline (an L-shaped stairwell made of two) – after cutting, room by room
   return [...own, ...stairs];
 }

@@ -5,6 +5,7 @@ import type { CardConfig } from "./card-config.ts";
 import { packItem, type PackItem } from "./packs.ts";
 import type { LampModel } from "./viewer/viewer3d.ts";
 import type { CustomStyle, StylePlan } from "./looks.ts";
+import type { StairConfig } from "./geometry/stairs.ts";
 
 export type Vec2 = [number, number];
 
@@ -209,6 +210,8 @@ export interface Furniture {
   valve_open?: boolean | null;
   id: string;
   type: string;
+  /** Shaped stairs: shape, turn, build, steps, flight width, up/down, railing, opening (older plans have none). */
+  stair?: Partial<StairConfig> | null;
   x: number;
   z: number;
   rotation: number;
