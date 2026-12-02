@@ -322,7 +322,7 @@ export function buildOpeningParts(infos: readonly OpeningInfo[], states: Readonl
           isSliding
             ? 0
             : ownAngle != null && ownAngle > 0
-              ? (st.sensed ? open : Math.min(1, open / SENSORLESS_OPEN)) * Math.min(170, ownAngle) * (Math.PI / 180)
+              ? (st.sensed || info.opening.open_pct != null ? open : Math.min(1, open / SENSORLESS_OPEN)) * Math.min(170, ownAngle) * (Math.PI / 180)
               : open * DOOR_ANGLE;
         // a sliding leaf runs along the wall face past the hinge side instead of turning (or inside wall pocket)
         const slide = isSliding ? open * lw : 0;
@@ -333,7 +333,7 @@ export function buildOpeningParts(infos: readonly OpeningInfo[], states: Readonl
         };
         // an open leaf leaves its wall: keep it visible when the wall folds away; a pocket leaf stays inside the wall
         const leafBucket = isPocket ? bucket : open > 0.05 ? ALWAYS : bucket;
-        const warm = markClosed ? !!st.sensed && open < 0.05 : open > 0.9;
+        const warm = markClosed ? !!st.sensed && open < 0.05 : st.sensed !== false && open > 0.9;
         const leafC = warm ? shade(OPEN_WARM, 0.7) : new Color(front ? OP.LEAF_FRONT : OP.LEAF);
         const leafTop = warm ? shade(OPEN_WARM, 0.9) : new Color(front ? OP.LEAF_FRONT_TOP : OP.LEAF_TOP);
         if (style === "glass") {
@@ -396,7 +396,7 @@ export function buildOpeningParts(infos: readonly OpeningInfo[], states: Readonl
       const sy1 = T - fw;
       const halfW = (W - 2 * fw) / 2 + 0.03;
       const open = Math.min(1, Math.max(st.open, st.tilt * 0.12));
-      const alert = markClosed ? !!st.sensed && open < 0.02 : open > 0.02;
+      const alert = markClosed ? !!st.sensed && open < 0.02 : st.sensed !== false && open > 0.02;
       const sashC = alert ? shade(OPEN_WARM, 0.75) : new Color(OP.SASH);
       const sashTop = alert ? shade(OPEN_WARM, 0.95) : frameTop;
       const sw = 0.06;
@@ -466,7 +466,7 @@ export function buildOpeningParts(infos: readonly OpeningInfo[], states: Readonl
         : [{ atStart: info.hingeAtStart, x0: fw, x1: W - fw, open: st.open, tilt: st.tilt }];
       for (const sash of sashes) {
         const ajar = sash.open > 0.02 || sash.tilt > 0.02;
-        const alert = markClosed ? !!st.sensed && !ajar : ajar;
+        const alert = markClosed ? !!st.sensed && !ajar : st.sensed !== false && ajar;
         const sashC = alert ? shade(OPEN_WARM, 0.75) : new Color(OP.SASH);
         const sashTop = alert ? shade(OPEN_WARM, 0.95) : frameTop;
         const sx0 = sash.x0;

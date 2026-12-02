@@ -251,3 +251,27 @@ test("pocket sliding door sits and slides within the wall cavity rather than out
   assert.ok(openPockLeafZs.length > 0);
   assert.ok(openPockLeafZs.every((z) => Math.abs(z) < 0.035), "open pocket door leaf remains inside wall thickness");
 });
+
+test("sensorless openings with open_pct never glow alert orange and scale linearly with open_angle", () => {
+  const winClosed = info("wc", 1, 1.2, 0.9, 2.2);
+  const winSensorless = info("ws", 1, 1.2, 0.9, 2.2, { open_pct: 50 });
+  const pClosed = buildOpeningParts([winClosed], new Map([["wc", { open: 0, tilt: 0, cover: null, sensed: false }]]), 99);
+  const pSensorless = buildOpeningParts([winSensorless], new Map([["ws", { open: 0.5, tilt: 0, cover: null, sensed: false }]]), 99);
+  const pSensed = buildOpeningParts([winClosed], new Map([["wc", { open: 0.5, tilt: 0, cover: null, sensed: true }]]), 99);
+
+  // Sensorless window sash shares the exact same non-alert colour as a closed window (unlike a sensed open window)
+  const col = (p: ReturnType<typeof buildOpeningParts>) => Array.from(p.frames.getAttribute("color").array).slice(-12);
+  assert.deepEqual(col(pSensorless), col(pClosed));
+  assert.notDeepEqual(col(pSensed), col(pClosed));
+
+  // A sensorless door with open_angle: 90 and open_pct: 50 opens to ~45 deg, while open_pct: 100 reaches ~90 deg
+  const door50 = info("d50", 1, 1.0, 0, 2.1, { type: "door", open_angle: 90, open_pct: 50 });
+  const door100 = info("d100", 1, 1.0, 0, 2.1, { type: "door", open_angle: 90, open_pct: 100 });
+  const maxZ = (d: ReturnType<typeof info>, open: number) => {
+    const pos = buildOpeningParts([d], new Map([[d.opening.id, { open, tilt: 0, cover: null, sensed: false }]]), 99).frames.getAttribute("position");
+    let m = 0;
+    for (let i = 0; i < pos.count; i++) m = Math.max(m, pos.getZ(i));
+    return m;
+  };
+  assert.ok(maxZ(door100, 1) > maxZ(door50, 0.5) + 0.15, "100% open reaches further than 50% open");
+});
