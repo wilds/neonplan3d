@@ -153,6 +153,8 @@ export interface Opening {
    * null (default) = as before: half open (about 43°) without a sensor, fully open (about 86°) with one.
    */
   open_angle?: number | null;
+  /** Doors & windows without an opening sensor: visual openness in 3D in percent (0–100, null = default: 50 for doors unless shut, 0 for windows). */
+  open_pct?: number | null;
   /** The contact sensors report the other way round (on = closed, #329). */
   contact_invert?: boolean;
   /** Windows: no rain warning for this one (it may stay open in the rain, under a canopy, D328). */

@@ -1101,3 +1101,37 @@ test("a robot with maps of several floors cleans on the floor of the room it rep
   assert.equal(find("Büro", new Set(["down"])), null);
   assert.equal(find("Garage"), null);
 });
+
+test("sensorless doors and windows follow open_pct in 3D without reporting open", () => {
+  const hass = hassWith();
+  const floor = newFloor("f", "EG", 0);
+  floor.openings = [
+    { id: "d1", room_id: "r", edge: 0, offset: 0.5, type: "door", width: 0.9, sill: 0, height: 2, hinge: "left", swing: "in", leaves: 1, cover: null, contact: null, contact2: null, tilt: null, open_pct: 75 },
+    { id: "d2", room_id: "r", edge: 0, offset: 2, type: "door", width: 0.9, sill: 0, height: 2, hinge: "left", swing: "in", leaves: 2, cover: null, contact: null, contact2: null, tilt: null, open_pct: 0, shut: false },
+    { id: "w1", room_id: "r", edge: 1, offset: 0.5, type: "window", width: 1.2, sill: 0.9, height: 1.2, hinge: "left", swing: "in", leaves: 2, cover: null, contact: null, contact2: null, tilt: null, open_pct: 40 },
+    { id: "w2", room_id: "r", edge: 1, offset: 2, type: "window", width: 1.2, sill: 0.9, height: 1.2, hinge: "left", swing: "in", leaves: 1, cover: null, contact: "binary_sensor.fenster", contact2: null, tilt: null, open_pct: 40 },
+  ];
+  const links = openingEntities(hass, [floor]);
+  assert.equal(links.get("d1")?.openPct, 75);
+  assert.equal(links.get("d2")?.openPct, 0);
+  const d1 = openingState(hass, links.get("d1")!, "door");
+  assert.equal(d1.open, 0.75);
+  assert.equal(d1.sensed, false);
+  assert.equal(openingOpen(d1, "door"), false);
+
+  const d2 = openingState(hass, links.get("d2")!, "door");
+  assert.equal(d2.open, 0);
+  assert.equal(d2.open2, 0);
+
+  const w1 = openingState(hass, links.get("w1")!, "window");
+  assert.equal(w1.open, 0.4);
+  assert.equal(w1.open2, 0.4);
+  assert.equal(w1.sensed, false);
+  assert.equal(openingOpen(w1, "window"), false);
+
+  // when a real sensor is present, it wins over open_pct
+  hass.states["binary_sensor.fenster"] = { entity_id: "binary_sensor.fenster", state: "off", attributes: {} } as HomeAssistant["states"][string];
+  const w2 = openingState(hass, links.get("w2")!, "window");
+  assert.equal(w2.open, 0);
+  assert.equal(w2.sensed, true);
+});

@@ -99,7 +99,7 @@ export function findAlerts(hass: HomeAssistant, building: Building, sources: Ale
         const link = links.get(o.id);
         if (!link) continue;
         const s = openingState(hass, link, "window");
-        if (s.open < 0.5 && s.tilt < 0.5 && s.open2 < 0.5 && s.tilt2 < 0.5) continue;
+        if (!s.sensed || (s.open < 0.5 && s.tilt < 0.5 && s.open2 < 0.5 && s.tilt2 < 0.5)) continue;
         out.push({ kind: "window_rain", entity: link.contact ?? link.tilt ?? link.contact2 ?? o.id, roomId: o.room_id, floorId: floor.id });
       }
     }

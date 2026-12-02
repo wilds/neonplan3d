@@ -13066,11 +13066,7 @@ export class Fp3dEditor extends LitElement {
                 ? this.entitySelect(this.t("contact_second"), o.contact2, undefined, contacts, (v) => this.updateOpening({ contact2: v === "none" ? null : v }))
                 : nothing}
               ${door
-                ? html`<label class="fp3d-check fp3d-wide" title=${this.t("door_shut_hint")}
-                    ><input type="checkbox" .checked=${!!o.shut} ?disabled=${!admin} @change=${(ev: Event) => this.updateOpening({ shut: (ev.target as HTMLInputElement).checked })} />
-                    ${this.t("door_shut")}</label
-                  >
-                  <label class="fp3d-field" title=${this.t("door_angle_hint")}
+                ? html`<label class="fp3d-field" title=${this.t("door_angle_hint")}
                     >${this.t("door_angle")}
                     <select
                       ?disabled=${!admin}
@@ -13087,6 +13083,29 @@ export class Fp3dEditor extends LitElement {
                   ${this.entitySelect(this.t("door_lock"), o.lock ?? null, undefined, this.entityOptions((id) => id.startsWith("lock.")), (v) => this.updateOpening({ lock: v === "none" ? null : v }))}
                   <p class="fp3d-sub fp3d-wide">${this.t("door_lock_hint")}</p>`
                 : nothing}`}
+        ${(() => {
+          const autoContact = !(window && o.sensor === "handle" && o.contact == null) ? autoPick("contact") : undefined;
+          const hasOpeningSensor =
+            (o.contact !== "none" && !!(o.contact || autoContact)) ||
+            (o.contact2 !== "none" && !!o.contact2) ||
+            (window && ((o.tilt !== "none" && !!o.tilt) || (o.tilt2 !== "none" && !!o.tilt2) || (o.tilt_angle !== "none" && !!o.tilt_angle)));
+          if (!((door && o.style !== "passage") || window) || hasOpeningSensor) return nothing;
+          const openPct = o.open_pct ?? (door ? (o.shut ? 0 : 50) : 0);
+          return html`<label class="fp3d-field fp3d-wide" title=${this.t("opening_open_pct_hint")}
+            >${this.t("opening_open_pct")} · ${openPct} %
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              .value=${String(openPct)}
+              ?disabled=${!admin}
+              @change=${(ev: Event) => {
+                const pct = Math.max(0, Math.min(100, Math.round(Number((ev.target as HTMLInputElement).value))));
+                this.updateOpening(door ? { open_pct: pct, shut: pct === 0 } : { open_pct: pct });
+              }}
+          /></label>`;
+        })()}
         ${o.contact !== "none" && (o.contact || o.contact2 || autoPick("contact"))
           ? html`<label class="fp3d-check fp3d-wide" title=${this.t("contact_invert_hint")}
               ><input type="checkbox" .checked=${!!o.contact_invert} ?disabled=${!admin} @change=${(ev: Event) => this.updateOpening({ contact_invert: (ev.target as HTMLInputElement).checked })} />

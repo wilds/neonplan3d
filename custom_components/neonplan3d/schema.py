@@ -193,6 +193,8 @@ OPENING_SCHEMA = vol.Schema(
         # a door without a sensor is drawn closed instead of half open
         vol.Optional("shut", default=False): bool,
         vol.Optional("open_angle", default=None): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0, max=180))),
+        # doors and windows without a sensor: visual openness in 3D in percent (0..100, None = legacy default)
+        vol.Optional("open_pct", default=None): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=0, max=100))),
         # the contact sensors report the other way round (on = closed)
         vol.Optional("contact_invert", default=False): bool,
         # no rain warning for this window

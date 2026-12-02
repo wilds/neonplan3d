@@ -1424,6 +1424,8 @@
  "tilt_angle_invert": "L'angolo conta al contrario",
  "door_shut": "Mostra chiusa senza sensore",
  "door_shut_hint": "Una porta senza contatto resta socchiusa in 3D per riconoscerla come porta. Spuntata, viene disegnata chiusa: porta d'ingresso, carport, porta di servizio.",
+ "opening_open_pct": "Apertura in 3D senza sensore",
+ "opening_open_pct_hint": "Quanto resta aperta in 3D una porta o finestra senza sensore di apertura/chiusura (0 % = chiusa, 100 % = completamente aperta). Non viene conteggiata come aperta per avvisi o contatori.",
  "contact_invert": "Inverti contatto",
  "contact_invert_hint": "Per i sensori che segnalano aperto e chiuso al contrario",
  "entity_auto": "Automatico ({name})",
