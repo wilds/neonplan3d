@@ -577,3 +577,10 @@ def test_shaped_stair_rejects_unknown_shapes() -> None:
         FURNITURE_SCHEMA({**base, "stair": {"shape": "zigzag"}})
     with pytest.raises(vol.Invalid):
         FURNITURE_SCHEMA({**base, "stair": {"steps": 1}})
+
+
+def test_vacuum_map_calibration_round_trips() -> None:
+    cal = {"a": [1.0, 2.0], "ga": [100, 200], "b": [5.0, 2.0], "gb": [500, 200], "mirror": True}
+    settings = SETTINGS_SCHEMA({"wall_exterior": 0.3, "wall_interior": 0.15, "grid": 0.1, "vacuum_map": cal})
+    assert settings["vacuum_map"] == cal
+    assert SETTINGS_SCHEMA({"wall_exterior": 0.3, "wall_interior": 0.15, "grid": 0.1})["vacuum_map"] is None
