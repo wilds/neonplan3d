@@ -7,11 +7,11 @@ import type { Vec2 } from "../model.ts";
 export const STAIR_SHAPES = ["straight", "quarter", "l", "half", "u", "spiral"] as const;
 export type StairShape = (typeof STAIR_SHAPES)[number];
 
-/** How the stair is built: a solid mass under the steps, side stringers, one spine under the middle, or steps out of the wall. */
-export const STAIR_BUILDS = ["solid", "stringer", "mono", "cantilever"] as const;
+/** How the stair is built: a solid mass under the steps, a smooth sloped underside, side stringers, one spine under the middle, or steps out of the wall. */
+export const STAIR_BUILDS = ["solid", "sloped", "stringer", "mono", "cantilever"] as const;
 export type StairBuild = (typeof STAIR_BUILDS)[number];
 
-export const STAIR_RAILS = ["none", "left", "right", "both"] as const;
+export const STAIR_RAILS = ["none", "left", "right", "outer", "inner", "both"] as const;
 export type StairRail = (typeof STAIR_RAILS)[number];
 
 export type StairTurn = "left" | "right";
@@ -29,11 +29,24 @@ export interface StairConfig {
   risers: boolean;
   /** Number of risers; null = from the height (about 18 cm each). */
   steps: number | null;
+  /** Number of treads in the first flight of a turned stair; null = automatic split. */
+  first_steps: number | null;
+  /** Number of treads in the turn (for half-turn winders: 2, 4, or 6); null = automatic. */
+  turn_steps: 2 | 4 | 6 | null;
+  /** Number of treads in the second flight of a turned stair; null = automatic split. */
+  second_steps: number | null;
+  /** Number of initial treads at the foot of the stair that are deeper than the rest. */
+  lead_steps: number;
+  /** Depth multiplier for the leading treads relative to the normal treads (1..10). */
+  lead_scale: number;
   /** Width of one flight of a turned stair; null = from the size. */
   run_width: number | null;
   /** Leads down from this floor (into a cellar that need not be drawn) instead of up. */
   down: boolean;
   rail: StairRail;
+  rail_first: boolean;
+  rail_turn: boolean;
+  rail_second: boolean;
   /** The opening in the floor the stair reaches (the floor above, or its own floor going down). */
   opening: StairOpening;
 }
@@ -44,9 +57,17 @@ export const DEFAULT_STAIR: StairConfig = {
   build: "solid",
   risers: true,
   steps: null,
+  first_steps: null,
+  turn_steps: null,
+  second_steps: null,
+  lead_steps: 0,
+  lead_scale: 1.5,
   run_width: null,
   down: false,
   rail: "none",
+  rail_first: true,
+  rail_turn: true,
+  rail_second: true,
   opening: "headroom",
 };
 
@@ -72,6 +93,11 @@ const isOneOf = <T extends string>(list: readonly T[], value: unknown): value is
 export function stairConfig(item: { stair?: Partial<StairConfig> | null }): StairConfig {
   const s = item.stair ?? {};
   const steps = typeof s.steps === "number" && Number.isFinite(s.steps) ? Math.round(Math.min(MAX_STEPS, Math.max(MIN_STEPS, s.steps))) : null;
+  const first_steps = typeof s.first_steps === "number" && Number.isFinite(s.first_steps) ? Math.round(Math.min(MAX_STEPS, Math.max(0, s.first_steps))) : null;
+  const turn_steps = s.turn_steps === 2 || s.turn_steps === 4 || s.turn_steps === 6 ? s.turn_steps : null;
+  const second_steps = typeof s.second_steps === "number" && Number.isFinite(s.second_steps) ? Math.round(Math.min(MAX_STEPS, Math.max(0, s.second_steps))) : null;
+  const lead_steps = typeof s.lead_steps === "number" && Number.isFinite(s.lead_steps) ? Math.round(Math.min(MAX_STEPS, Math.max(0, s.lead_steps))) : DEFAULT_STAIR.lead_steps;
+  const lead_scale = typeof s.lead_scale === "number" && Number.isFinite(s.lead_scale) ? Math.min(10, Math.max(1, s.lead_scale)) : DEFAULT_STAIR.lead_scale;
   const run = typeof s.run_width === "number" && Number.isFinite(s.run_width) && s.run_width > 0.2 ? s.run_width : null;
   return {
     shape: isOneOf(STAIR_SHAPES, s.shape) ? s.shape : DEFAULT_STAIR.shape,
@@ -79,9 +105,17 @@ export function stairConfig(item: { stair?: Partial<StairConfig> | null }): Stai
     build: isOneOf(STAIR_BUILDS, s.build) ? s.build : DEFAULT_STAIR.build,
     risers: s.risers !== false,
     steps,
+    first_steps,
+    turn_steps,
+    second_steps,
+    lead_steps,
+    lead_scale,
     run_width: run,
     down: s.down === true,
     rail: isOneOf(STAIR_RAILS, s.rail) ? s.rail : DEFAULT_STAIR.rail,
+    rail_first: s.rail_first !== false,
+    rail_turn: s.rail_turn !== false,
+    rail_second: s.rail_second !== false,
     opening: isOneOf(STAIR_OPENINGS, s.opening) ? s.opening : DEFAULT_STAIR.opening,
   };
 }
@@ -104,6 +138,12 @@ export interface StairLayout {
   treads: Tread[];
   rise: number;
   steps: number;
+  /** Treads in the first flight (all treads for straight and spiral). */
+  first: number;
+  /** Treads in the turn (landing or winders; 0 for straight and spiral). */
+  turn: number;
+  /** Treads in the second flight (0 for straight and spiral). */
+  second: number;
   /** A spiral stair's middle column (radius), else 0. */
   column: number;
   /** The width of one flight. */
@@ -125,11 +165,30 @@ function tread(left: Vec2[], right: Vec2[], landing = false): Omit<Tread, "top">
   return { poly: dedupe([...left, ...[...right].reverse()]), landing, left, right };
 }
 
-/** `count` treads of a straight flight from the front edge (fl, fr) to the back edge (bl, br). */
-function flight(fl: Vec2, fr: Vec2, bl: Vec2, br: Vec2, count: number): Omit<Tread, "top">[] {
-  const out: Omit<Tread, "top">[] = [];
+/** Cumulative [0..1] positions of `count` treads where the first `leadSteps` are `leadScale` times as deep as the rest. */
+function flightFractions(count: number, leadSteps: number, leadScale: number): number[] {
+  if (count <= 0) return [0];
+  const k = Math.min(count, Math.max(0, leadSteps));
+  const out = [0];
+  if (k === 0 || leadScale <= 1) {
+    for (let i = 1; i <= count; i++) out.push(i / count);
+    return out;
+  }
+  const total = k * leadScale + (count - k);
+  let acc = 0;
   for (let i = 0; i < count; i++) {
-    const [t0, t1] = [i / count, (i + 1) / count];
+    acc += i < k ? leadScale : 1;
+    out.push(i + 1 === count ? 1 : acc / total);
+  }
+  return out;
+}
+
+/** `count` treads of a straight flight from the front edge (fl, fr) to the back edge (bl, br). */
+function flight(fl: Vec2, fr: Vec2, bl: Vec2, br: Vec2, count: number, leadSteps = 0, leadScale = 1): Omit<Tread, "top">[] {
+  const out: Omit<Tread, "top">[] = [];
+  const frac = flightFractions(count, leadSteps, leadScale);
+  for (let i = 0; i < count; i++) {
+    const [t0, t1] = [frac[i], frac[i + 1]];
     out.push(tread([lerp(fl, bl, t0), lerp(fl, bl, t1)], [lerp(fr, br, t0), lerp(fr, br, t1)]));
   }
   return out;
@@ -182,21 +241,125 @@ function share(count: number, first: number, second: number): [number, number] {
   return [a, count - a];
 }
 
+/** How many treads the turn (landing or winders) takes for a turned stair of `total` treads. */
+function turnCount(shape: StairShape, total: number, turnSteps: 2 | 4 | 6 | null = null): number {
+  if (shape === "l" || shape === "u") return 1;
+  if (shape === "quarter") return Math.min(total, total >= 8 ? 3 : 2);
+  if (shape === "half") return Math.min(total, turnSteps ?? (total >= 12 ? 6 : total >= 8 ? 4 : 2));
+  return 0;
+}
+
+/** Flight and turn tread counts for a turned stair; custom ramp lengths override the proportional split. */
+function splitFlights(cfg: StairConfig, n: number, firstLen: number, secondLen: number): [number, number, number] {
+  if (cfg.first_steps != null && cfg.second_steps != null) {
+    const sum = cfg.first_steps + cfg.second_steps;
+    const turn =
+      cfg.shape === "l" || cfg.shape === "u"
+        ? 1
+        : cfg.shape === "quarter"
+          ? sum >= 5
+            ? 3
+            : 2
+          : (cfg.turn_steps ?? (sum >= 8 ? 6 : sum >= 4 ? 4 : 2));
+    return [cfg.first_steps, turn, cfg.second_steps];
+  }
+  const turn = turnCount(cfg.shape, n, cfg.turn_steps);
+  const avail = Math.max(0, n - turn);
+  if (cfg.first_steps != null) {
+    const a = Math.min(cfg.first_steps, avail);
+    return [a, turn, avail - a];
+  }
+  if (cfg.second_steps != null) {
+    const b = Math.min(cfg.second_steps, avail);
+    return [avail - b, turn, b];
+  }
+  const [a, b] = share(avail, firstLen, secondLen);
+  return [a, turn, b];
+}
+
+/** Effective normal-step units of a flight (normal steps + extra length from extended leading steps). */
+const flightUnits = (count: number, leadSteps: number, leadScale: number): number =>
+  count + Math.min(count, Math.max(0, leadSteps)) * Math.max(0, leadScale - 1);
+
+/** Normal step going (m) of a stair with its current size and configuration. */
+export function stairNormalGoing(cfg: StairConfig, w: number, d: number, h: number): number {
+  const n = stairSteps(cfg, h);
+  const [bw, bd] = [Math.max(0.3, w), Math.max(0.3, d)];
+  if (cfg.shape === "quarter" || cfg.shape === "l") {
+    const f = Math.min(cfg.run_width ?? Math.min(1.0, Math.min(bw, bd) / 2), Math.min(bw, bd) - 0.05);
+    const [a, , b] = splitFlights(cfg, n, bd - f, bw - f);
+    const u1 = flightUnits(a, cfg.lead_steps, cfg.lead_scale);
+    const u2 = b;
+    const g = Math.min(u1 > 0 ? (bd - f) / u1 : Infinity, u2 > 0 ? (bw - f) / u2 : Infinity);
+    return Number.isFinite(g) ? Math.max(0.05, g) : 0.28;
+  }
+  if (cfg.shape === "half" || cfg.shape === "u") {
+    const f = Math.min(cfg.run_width ?? Math.min(1.1, (bw - 0.1) / 2), (bw - 0.02) / 2);
+    const [a, , b] = splitFlights(cfg, n, bd - f, bd - f);
+    const u1 = flightUnits(a, cfg.lead_steps, cfg.lead_scale);
+    const u2 = b;
+    const m = Math.max(u1, u2);
+    return m > 0 ? Math.max(0.05, (bd - f) / m) : 0.28;
+  }
+  if (cfg.shape === "spiral") return 0.24;
+  const u = flightUnits(n, cfg.lead_steps, cfg.lead_scale);
+  return u > 0 ? Math.max(0.05, bd / u) : 0.28;
+}
+
+/** Footprint size (w, d) needed to preserve `going` after changing flight lengths or lead steps. */
+export function stairSizeForGoing(cfg: StairConfig, w: number, d: number, h: number, going: number): { w: number; d: number } {
+  const n = stairSteps(cfg, h);
+  const [bw, bd] = [Math.max(0.3, w), Math.max(0.3, d)];
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  if (cfg.shape === "quarter" || cfg.shape === "l") {
+    const f = Math.min(cfg.run_width ?? Math.min(1.0, Math.min(bw, bd) / 2), Math.min(bw, bd) - 0.05);
+    const [a, , b] = splitFlights(cfg, n, bd - f, bw - f);
+    const u1 = flightUnits(a, cfg.lead_steps, cfg.lead_scale);
+    const u2 = b;
+    return { w: Math.max(f + 0.05, round(f + u2 * going)), d: Math.max(f + 0.05, round(f + u1 * going)) };
+  }
+  if (cfg.shape === "half" || cfg.shape === "u") {
+    const f = Math.min(cfg.run_width ?? Math.min(1.1, (bw - 0.1) / 2), (bw - 0.02) / 2);
+    const [a, , b] = splitFlights(cfg, n, bd - f, bd - f);
+    const u1 = flightUnits(a, cfg.lead_steps, cfg.lead_scale);
+    const u2 = b;
+    return { w, d: Math.max(f + 0.05, round(f + Math.max(u1, u2) * going)) };
+  }
+  if (cfg.shape === "spiral") return { w, d };
+  const u = flightUnits(n, cfg.lead_steps, cfg.lead_scale);
+  return { w, d: Math.max(0.4, round(u * going)) };
+}
+
 /** Layout for a stair turning right; a left-turning stair is this one mirrored. */
-function rightLayout(cfg: StairConfig, w: number, d: number, n: number): { treads: Omit<Tread, "top">[]; flight: number; column: number } {
+function rightLayout(
+  cfg: StairConfig,
+  w: number,
+  d: number,
+  n: number,
+): { treads: Omit<Tread, "top">[]; flight: number; column: number; first: number; turn: number; second: number } {
   const [x0, x1, zb, zf] = [-w / 2, w / 2, -d / 2, d / 2];
+  const custom = cfg.first_steps != null || cfg.second_steps != null;
   switch (cfg.shape) {
     case "quarter":
     case "l": {
       const f = Math.min(cfg.run_width ?? Math.min(1.0, Math.min(w, d) / 2), Math.min(w, d) - 0.05);
       const corner: Vec2 = [x0 + f, zb + f];
       const outer: Vec2[] = [[x0, zb + f], [x0, zb], [x0 + f, zb]];
-      const turn = cfg.shape === "l" ? 1 : Math.min(n, n >= 8 ? 3 : 2);
-      const [a, b] = share(n - turn, d - f, w - f);
-      const first = flight([x0, zf], [x0 + f, zf], [x0, zb + f], corner, a);
+      const [a, turn, b] = splitFlights(cfg, n, d - f, w - f);
+      let [l1, l2] = [d - f, w - f];
+      if (custom) {
+        const u1 = flightUnits(a, cfg.lead_steps, cfg.lead_scale);
+        const u2 = b;
+        const g = Math.min(u1 > 0 ? (d - f) / u1 : Infinity, u2 > 0 ? (w - f) / u2 : Infinity);
+        if (Number.isFinite(g)) {
+          l1 = u1 * g;
+          l2 = u2 * g;
+        }
+      }
+      const first = flight([x0, zb + f + l1], [x0 + f, zb + f + l1], [x0, zb + f], corner, a, cfg.lead_steps, cfg.lead_scale);
       const middle = cfg.shape === "l" ? [tread(outer, [corner], true)] : winders(outer, corner, corner, corner, turn);
-      const second = flight([x0 + f, zb], corner, [x1, zb], [x1, zb + f], b);
-      return { treads: [...first, ...middle, ...second], flight: f, column: 0 };
+      const second = flight([x0 + f, zb], corner, [x0 + f + l2, zb], [x0 + f + l2, zb + f], b);
+      return { treads: [...first, ...middle, ...second], flight: f, column: 0, first: a, turn, second: b };
     }
     case "half":
     case "u": {
@@ -204,36 +367,59 @@ function rightLayout(cfg: StairConfig, w: number, d: number, n: number): { tread
       const zt = zb + f;
       const outer: Vec2[] = [[x0, zt], [x0, zb], [x1, zb], [x1, zt]];
       const [entry, exit]: Vec2[] = [[x0 + f, zt], [x1 - f, zt]];
-      const turn = cfg.shape === "u" ? 1 : Math.min(n, n >= 12 ? 6 : n >= 8 ? 4 : 2);
-      const [a, b] = share(n - turn, d - f, d - f);
-      const first = flight([x0, zf], [x0 + f, zf], [x0, zt], entry, a);
+      const [a, turn, b] = splitFlights(cfg, n, d - f, d - f);
+      let [l1, l2] = [d - f, d - f];
+      if (custom) {
+        const u1 = flightUnits(a, cfg.lead_steps, cfg.lead_scale);
+        const u2 = b;
+        const m = Math.max(u1, u2);
+        const g = m > 0 ? (d - f) / m : 0;
+        l1 = u1 * g;
+        l2 = u2 * g;
+      }
+      const first = flight([x0, zt + l1], [x0 + f, zt + l1], [x0, zt], entry, a, cfg.lead_steps, cfg.lead_scale);
       const middle = cfg.shape === "u" ? [tread(outer, [entry, exit], true)] : winders(outer, entry, [0, zt], exit, turn);
       // the second flight comes back towards the front, its outer (left) side along the right edge
-      const second = flight([x1, zt], exit, [x1, zf], [x1 - f, zf], b);
-      return { treads: [...first, ...middle, ...second], flight: f, column: 0 };
+      const second = flight([x1, zt], exit, [x1, zt + l2], [x1 - f, zt + l2], b);
+      return { treads: [...first, ...middle, ...second], flight: f, column: 0, first: a, turn, second: b };
     }
     case "spiral": {
       const r = Math.min(w, d) / 2;
       const column = Math.min(0.08, r * 0.12);
       // about 22 cm going on the walking line, which runs at 60 % of the radius
       const angle = Math.min(0.75, Math.max(0.3, 0.22 / (r * 0.6)));
+      const totalAngle = angle * n;
+      const frac = flightFractions(n, cfg.lead_steps, cfg.lead_scale);
       const at = (radius: number, a: number): Vec2 => [Math.cos(a) * radius, Math.sin(a) * radius];
       const treads: Omit<Tread, "top">[] = [];
       for (let i = 0; i < n; i++) {
         // the first tread lies left of the column, entered from the front; turning right is clockwise in the plan
-        const [a0, a1] = [Math.PI + angle * i, Math.PI + angle * (i + 1)];
+        const [a0, a1] = [Math.PI + totalAngle * frac[i], Math.PI + totalAngle * frac[i + 1]];
         const arc = [0, 0.5, 1].map((t) => at(r, a0 + (a1 - a0) * t));
         treads.push(tread(arc, [at(column, a0), at(column, a1)]));
       }
-      return { treads, flight: r - column, column };
+      return { treads, flight: r - column, column, first: n, turn: 0, second: 0 };
     }
     default:
-      return { treads: flight([x0, zf], [x1, zf], [x0, zb], [x1, zb], n), flight: w, column: 0 };
+      return {
+        treads: flight([x0, zf], [x1, zf], [x0, zb], [x1, zb], n, cfg.lead_steps, cfg.lead_scale),
+        flight: w,
+        column: 0,
+        first: n,
+        turn: 0,
+        second: 0,
+      };
   }
 }
 
 /** The number of risers of a stair `h` high. */
-export const stairSteps = (cfg: StairConfig, h: number): number => cfg.steps ?? Math.min(MAX_STEPS, Math.max(MIN_STEPS, Math.round(Math.abs(h) / 0.18)));
+export const stairSteps = (cfg: StairConfig, h: number): number => {
+  if (cfg.shape !== "straight" && cfg.shape !== "spiral" && cfg.first_steps != null && cfg.second_steps != null) {
+    const [a, turn, b] = splitFlights(cfg, 0, 1, 1);
+    return Math.max(1, a + turn + b);
+  }
+  return cfg.steps ?? Math.min(MAX_STEPS, Math.max(MIN_STEPS, Math.round(Math.abs(h) / 0.18)));
+};
 
 /** The treads of a stair of size w × d that climbs (or, going down, falls) by h. */
 export function stairLayout(cfg: StairConfig, w: number, d: number, h: number): StairLayout {
@@ -248,7 +434,7 @@ export function stairLayout(cfg: StairConfig, w: number, d: number, h: number): 
     if (cfg.turn === "right") return { ...t, top };
     return { poly: t.poly.map(mirror).reverse(), top, landing: t.landing, left: t.right.map(mirror), right: t.left.map(mirror) };
   });
-  return { treads, rise, steps: n, column: base.column, flight: base.flight };
+  return { treads, rise, steps: n, first: base.first, turn: base.turn, second: base.second, column: base.column, flight: base.flight };
 }
 
 /** The centre of a tread (average of its corners): the walking line runs through these. */

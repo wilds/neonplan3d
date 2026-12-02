@@ -4,7 +4,7 @@ import type { BufferGeometry } from "three";
 import type { Floor, Furniture, Opening, Room, Vec2 } from "../model.ts";
 import { newFloor, pointInPolygon, stairsULayout } from "../model.ts";
 import { generateWalls } from "../geometry/walls.ts";
-import { buildFloorGeometry, clipAlong, facingGroups, packStairHole, stairHoles, stairHoleParts, wallHeight } from "./build.ts";
+import { buildBelowStairs, buildFloorGeometry, clipAlong, facingGroups, packStairHole, stairHoles, stairHoleParts, wallHeight } from "./build.ts";
 import { setNaturalPalette } from "./palette.ts";
 import { setPlanItems, type PackItem } from "../packs.ts";
 
@@ -221,6 +221,8 @@ test("a stairwell opening cuts a hole into its own floor; stairs below reaching 
   const solid = area(buildFloorGeometry(upper, EXT, INT).floor);
   const cut = area(buildFloorGeometry(upper, EXT, INT, holes).floor);
   assert.ok(solid - cut > 4.4 && solid - cut < 4.6, `${solid - cut}`);
+  const below = buildBelowStairs([lower, upper], upper);
+  assert.ok(below !== null && below.walls.getAttribute("position").count > 0);
 });
 
 test("a stairwell joined with the stairs' own hole is cut even where the two reach past the room (#375)", () => {

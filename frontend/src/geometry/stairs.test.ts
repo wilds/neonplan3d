@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_STAIR, STAIR_SHAPES, STAIR_SIZES, convexHull, stairConfig, stairLayout, stairOpening, stairOpeningInPlan, type StairConfig } from "./stairs.ts";
+import { DEFAULT_STAIR, STAIR_SHAPES, STAIR_SIZES, convexHull, stairConfig, stairLayout, stairNormalGoing, stairOpening, stairOpeningInPlan, stairSizeForGoing, type StairConfig } from "./stairs.ts";
 
 const cfg = (patch: Partial<StairConfig> = {}): StairConfig => ({ ...DEFAULT_STAIR, ...patch });
 const area = (ring: [number, number][]) => Math.abs(ring.reduce((s, p, i) => s + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
@@ -94,4 +94,83 @@ test("the opening can cover the whole stair or nothing", () => {
   assert.equal(stairConfig({ stair: { opening: "full" } }).opening, "full");
   assert.equal(stairConfig({ stair: { opening: "wide" as never } }).opening, "headroom");
   assert.deepEqual(stairOpeningInPlan({ x: 0, z: 0, rotation: 0, w: 1, d: 4, h: 2.8, stair: { opening: "none" } }), []);
+});
+
+test("custom flight lengths vary the landing and turn height", () => {
+  const low = stairLayout(cfg({ shape: "l", first_steps: 3, second_steps: 9 }), 2.2, 2.8, 2.6);
+  const high = stairLayout(cfg({ shape: "l", first_steps: 9, second_steps: 3 }), 2.2, 2.8, 2.6);
+  assert.equal(low.first, 3);
+  assert.equal(low.turn, 1);
+  assert.equal(low.second, 9);
+  assert.equal(low.steps, 13);
+  assert.equal(low.treads.length, 13);
+  const landingLow = low.treads.find((t) => t.landing)!;
+  const landingHigh = high.treads.find((t) => t.landing)!;
+  assert.ok(Math.abs(landingLow.top - (2.6 * 4) / 13) < 1e-9);
+  assert.ok(Math.abs(landingHigh.top - (2.6 * 10) / 13) < 1e-9);
+  assert.ok(landingHigh.top > landingLow.top);
+
+  // overriding only one flight preserves the total step count
+  const partial = stairLayout(cfg({ shape: "u", steps: 15, first_steps: 4 }), 2.2, 2.8, 2.8);
+  assert.equal(partial.steps, 15);
+  assert.equal(partial.first, 4);
+  assert.equal(partial.turn, 1);
+  assert.equal(partial.second, 10);
+});
+
+test("extended leading steps lengthen the first treads while keeping the footprint", () => {
+  const layout = stairLayout(cfg({ shape: "straight", steps: 10, lead_steps: 2, lead_scale: 2 }), 1, 3.6, 2.0);
+  const depths = layout.treads.map((t) => Math.abs(t.left[1][1] - t.left[0][1]));
+  assert.ok(Math.abs(depths[0] - 0.6) < 1e-6);
+  assert.ok(Math.abs(depths[1] - 0.6) < 1e-6);
+  assert.ok(Math.abs(depths[2] - 0.3) < 1e-6);
+  assert.ok(Math.abs(depths.reduce((a, b) => a + b, 0) - 3.6) < 1e-6);
+});
+
+test("stairConfig validates sloped build, 10x lead_scale, and outer/inner rail options", () => {
+  const c = stairConfig({
+    stair: { build: "sloped", first_steps: -3, second_steps: 100, lead_steps: 2, lead_scale: 9, rail: "outer", rail_first: true, rail_turn: false, rail_second: true },
+  });
+  assert.equal(c.build, "sloped");
+  assert.equal(c.first_steps, 0);
+  assert.equal(c.second_steps, 40);
+  assert.equal(c.lead_steps, 2);
+  assert.equal(c.lead_scale, 9);
+  assert.equal(c.rail, "outer");
+  assert.equal(c.rail_first, true);
+  assert.equal(c.rail_turn, false);
+  assert.equal(c.rail_second, true);
+  assert.equal(stairConfig({ stair: { lead_scale: 25, rail: "inner" } }).lead_scale, 10);
+  assert.equal(stairConfig({ stair: { rail: "inner" } }).rail, "inner");
+});
+
+test("asymmetric flight step counts keep equal normal step going and preserve slope when resized", () => {
+  const base = cfg({ shape: "l", first_steps: 8, second_steps: 4, run_width: 1 });
+  const size = stairSizeForGoing(base, 2.2, 3.0, 2.6, 0.25);
+  assert.ok(Math.abs(size.d - (1 + 8 * 0.25)) < 1e-6);
+  assert.ok(Math.abs(size.w - (1 + 4 * 0.25)) < 1e-6);
+  const layout = stairLayout(base, size.w, size.d, 2.6);
+  const d1 = Math.abs(layout.treads[0].left[1][1] - layout.treads[0].left[0][1]);
+  const secondIdx = layout.first + layout.turn;
+  const d2 = Math.abs(layout.treads[secondIdx].left[1][0] - layout.treads[secondIdx].left[0][0]);
+  assert.ok(Math.abs(d1 - 0.25) < 1e-6);
+  assert.ok(Math.abs(d2 - 0.25) < 1e-6);
+  assert.ok(Math.abs(stairNormalGoing(base, size.w, size.d, 2.6) - 0.25) < 1e-6);
+});
+
+test("half-turn winder stair lets you choose 2, 4, or 6 winder steps", () => {
+  for (const winderCount of [2, 4, 6] as const) {
+    const l1 = stairLayout(cfg({ shape: "half", steps: 14, turn_steps: winderCount }), 2.0, 2.6, 2.6);
+    assert.equal(l1.turn, winderCount);
+    assert.equal(l1.first + l1.turn + l1.second, 14);
+    assert.equal(l1.treads.length, 14);
+
+    const l2 = stairLayout(cfg({ shape: "half", first_steps: 4, second_steps: 5, turn_steps: winderCount }), 2.0, 2.6, 2.6);
+    assert.equal(l2.first, 4);
+    assert.equal(l2.turn, winderCount);
+    assert.equal(l2.second, 5);
+    assert.equal(l2.steps, 9 + winderCount);
+  }
+  assert.equal(stairConfig({ stair: { turn_steps: 3 as 2 } }).turn_steps, null);
+  assert.equal(stairConfig({ stair: { turn_steps: 4 } }).turn_steps, 4);
 });

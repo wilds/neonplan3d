@@ -571,9 +571,14 @@ def test_shaped_stair_round_trips() -> None:
     stair = {
         "shape": "l",
         "turn": "right",
-        "build": "stringer",
+        "build": "sloped",
         "risers": False,
         "steps": 15,
+        "first_steps": 6,
+        "turn_steps": 4,
+        "second_steps": 8,
+        "lead_steps": 2,
+        "lead_scale": 1.8,
         "run_width": 0.95,
         "down": False,
         "rail": "both",
@@ -590,6 +595,8 @@ def test_shaped_stair_rejects_unknown_shapes() -> None:
         FURNITURE_SCHEMA({**base, "stair": {"shape": "zigzag"}})
     with pytest.raises(vol.Invalid):
         FURNITURE_SCHEMA({**base, "stair": {"steps": 1}})
+    with pytest.raises(vol.Invalid):
+        FURNITURE_SCHEMA({**base, "stair": {"turn_steps": 3}})
 
 
 def test_vacuum_map_calibration_round_trips() -> None:

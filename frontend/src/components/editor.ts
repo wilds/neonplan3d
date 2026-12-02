@@ -14,7 +14,7 @@ import { copyFloor, download, exportFile, parseExport } from "../transfer.ts";
 import { carEntities, type CarEntities, areaEntities, autoPlace, colorCapable, findSensorRoom, hiddenInHa, CLIMATE_CLASSES, defaultHeight, entityName, entityAreaId, furnitureEntities, groupByDevice, hasScreen, isMediaFurniture, isPlaceable, isRoomClimateSensor, kindOf, openingEntities, otherAreaEntities, pictureRuleMatches, roomClimateSensors, roomPanelEntities, unassignedEntities, windowPosition, type ClimateKey } from "../devices.ts";
 import { furnitureSymbol } from "./furniture2d.ts";
 import { calibrationFrom, calibrationFromRooms, gridPlaces, gridRooms, mapCamera, nudgeCalibration, type CalibrationNudge, type Place } from "../live/vacuum-map.ts";
-import { DEFAULT_STAIR, STAIR_BUILDS, STAIR_OPENINGS, STAIR_RAILS, STAIR_SHAPES, STAIR_SIZES, stairConfig, stairLayout, treadCentre, type StairConfig, type StairShape } from "../geometry/stairs.ts";
+import { DEFAULT_STAIR, STAIR_BUILDS, STAIR_OPENINGS, STAIR_RAILS, STAIR_SHAPES, STAIR_SIZES, stairConfig, stairLayout, stairNormalGoing, stairSizeForGoing, treadCentre, type StairConfig, type StairShape } from "../geometry/stairs.ts";
 import { clipConvex, netRoomArea } from "../geometry/area.ts";
 import { areaText, formatImperial, lengthText, lengthUnit, parseLength, unitLabel, type LengthUnit } from "../units.ts";
 import { closeGaps, straightenEdges, suggestedThickness } from "../geometry/gaps.ts";
@@ -13222,10 +13222,19 @@ export class Fp3dEditor extends LitElement {
     const admin = this.isAdmin;
     const cfg = stairConfig(item);
     const set = (patch: Partial<StairConfig>) => this.updateFurniture({ stair: { ...cfg, ...patch } });
+    const setKeepingSlope = (patch: Partial<StairConfig>) => {
+      const going = stairNormalGoing(cfg, item.w, item.d, item.h);
+      const prevSteps = layout.treads.length;
+      const nextCfg = { ...cfg, ...patch };
+      const { w, d } = stairSizeForGoing(nextCfg, item.w, item.d, item.h, going);
+      const nextSteps = stairLayout(nextCfg, w, d, item.h).treads.length;
+      const h = prevSteps > 0 && nextSteps !== prevSteps ? Math.max(0.4, Math.round((item.h * nextSteps / prevSteps) * 1000) / 1000) : item.h;
+      this.updateFurniture({ stair: nextCfg, w, d, h });
+    };
     const turned = cfg.shape !== "straight";
     const pickShape = (shape: StairShape) => {
       const [w, d] = STAIR_SIZES[shape];
-      this.updateFurniture({ stair: { ...cfg, shape, run_width: null }, w, d });
+      this.updateFurniture({ stair: { ...cfg, shape, run_width: null, first_steps: null, turn_steps: null, second_steps: null }, w, d });
     };
     const below = this.floor ? this._doc.floors.filter((f) => f.elevation < this.floor!.elevation).sort((p, q) => q.elevation - p.elevation)[0] : undefined;
     const above = this.floor ? this._doc.floors.filter((f) => f.elevation > this.floor!.elevation).sort((p, q) => p.elevation - q.elevation)[0] : undefined;
@@ -13234,10 +13243,12 @@ export class Fp3dEditor extends LitElement {
       const target = down ? (below && this.floor ? this.floor.elevation - below.elevation : null) : above && this.floor ? above.elevation - this.floor!.elevation : null;
       this.updateFurniture({ stair: { ...cfg, down }, ...(target ? { h: Math.round(target * 1000) / 1000 } : {}) });
     };
+    const layout = stairLayout(cfg, item.w, item.d, item.h);
     const m = this.stairMeasures(item);
     const cm = (v: number) => formatNumber(this.hass, v * 100, 1);
     // DIN 18065 / the usual rule: the step measure 2 × rise + going should lie between 59 and 65 cm, the rise not above 21 cm
     const comfortable = m.measure >= 0.59 && m.measure <= 0.65 && m.rise <= 0.21;
+    const turnTop = layout.turn > 0 ? (layout.treads[layout.first]?.top ?? 0) : null;
     const sel = <T extends string>(label: string, value: T, options: readonly (readonly [T, string])[], onChange: (v: T) => void, wide = false, title?: string) => html`<label
       class=${wide ? "fp3d-field fp3d-wide" : "fp3d-field"}
       title=${title ?? nothing}
@@ -13259,16 +13270,35 @@ export class Fp3dEditor extends LitElement {
       </div>
       ${turned ? sel(this.t("stair_turn"), cfg.turn, [["left", this.t("stair_turn_left")], ["right", this.t("stair_turn_right")]] as const, (turn) => set({ turn })) : nothing}
       ${sel(this.t("stair_build"), cfg.build, STAIR_BUILDS.map((b) => [b, this.t(`stair_build_${b}` as I18nKey)] as const), (build) => set({ build }))}
-      ${cfg.build !== "solid"
+      ${cfg.build !== "solid" && cfg.build !== "sloped"
         ? html`<label class="fp3d-check"><input type="checkbox" .checked=${cfg.risers} ?disabled=${!admin} @change=${(e: Event) => set({ risers: (e.target as HTMLInputElement).checked })} /> ${this.t("stair_risers")}</label>`
         : nothing}
-      ${this.num(this.t("stair_steps"), cfg.steps ?? m.steps, (v) => set({ steps: Math.round(Math.min(40, Math.max(2, v))) }), 1, 2)}
-      ${cfg.steps != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => set({ steps: null })}>${this.t("height_auto")}</button>` : nothing}
-      ${turned && cfg.shape !== "spiral"
-        ? html`${this.len(this.t("stair_run_width"), cfg.run_width ?? stairLayout(cfg, item.w, item.d, item.h).flight, (v) => set({ run_width: Math.max(0.4, v) }), 0.01, 0.4)}
-          ${cfg.run_width != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => set({ run_width: null })}>${this.t("height_auto")}</button>` : nothing}`
+      ${this.num(this.t("stair_steps"), m.steps, (v) => set({ steps: Math.round(Math.min(40, Math.max(2, v))), first_steps: null, second_steps: null }), 1, 2)}
+      ${cfg.steps != null || cfg.first_steps != null || cfg.second_steps != null
+        ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => set({ steps: null, first_steps: null, second_steps: null })}>${this.t("height_auto")}</button>`
         : nothing}
+      ${turned && cfg.shape !== "spiral"
+        ? html`${this.num(this.t("stair_first_steps"), cfg.first_steps ?? layout.first, (v) => setKeepingSlope({ first_steps: Math.round(Math.min(40, Math.max(0, v))) }), 1, 0)}
+            ${cfg.first_steps != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => setKeepingSlope({ first_steps: null })}>${this.t("height_auto")}</button>` : nothing}
+            ${cfg.shape === "half"
+              ? html`${sel(this.t("stair_turn_steps"), String(cfg.turn_steps ?? layout.turn), [["2", "2"], ["4", "4"], ["6", "6"]] as const, (v) => setKeepingSlope({ turn_steps: Number(v) as 2 | 4 | 6 }))}
+                  ${cfg.turn_steps != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => setKeepingSlope({ turn_steps: null })}>${this.t("height_auto")}</button>` : nothing}`
+              : nothing}
+            ${this.num(this.t("stair_second_steps"), cfg.second_steps ?? layout.second, (v) => setKeepingSlope({ second_steps: Math.round(Math.min(40, Math.max(0, v))) }), 1, 0)}
+            ${cfg.second_steps != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => setKeepingSlope({ second_steps: null })}>${this.t("height_auto")}</button>` : nothing}
+            ${this.len(this.t("stair_run_width"), cfg.run_width ?? layout.flight, (v) => set({ run_width: Math.max(0.4, v) }), 0.01, 0.4)}
+            ${cfg.run_width != null ? html`<button class="fp3d-btn fp3d-field-btn" ?disabled=${!admin} @click=${() => set({ run_width: null })}>${this.t("height_auto")}</button>` : nothing}`
+        : nothing}
+      ${this.num(this.t("stair_lead_steps"), cfg.lead_steps, (v) => setKeepingSlope({ lead_steps: Math.round(Math.min(Math.max(0, layout.first), Math.max(0, v))) }), 1, 0)}
+      ${cfg.lead_steps > 0 ? this.num(this.t("stair_lead_scale"), cfg.lead_scale, (v) => setKeepingSlope({ lead_scale: Math.min(10, Math.max(1, Math.round(v * 10) / 10)) }), 0.1, 1) : nothing}
       ${sel(this.t("stair_rail"), cfg.rail, STAIR_RAILS.map((r) => [r, this.t(`stair_rail_${r}` as I18nKey)] as const), (rail) => set({ rail }))}
+      ${cfg.rail !== "none" && turned && cfg.shape !== "spiral"
+        ? html`<div class="fp3d-field fp3d-wide">
+            <label class="fp3d-check"><input type="checkbox" .checked=${cfg.rail_first} ?disabled=${!admin} @change=${(e: Event) => set({ rail_first: (e.target as HTMLInputElement).checked })} /> ${this.t("stair_rail_first")}</label>
+            <label class="fp3d-check"><input type="checkbox" .checked=${cfg.rail_turn} ?disabled=${!admin} @change=${(e: Event) => set({ rail_turn: (e.target as HTMLInputElement).checked })} /> ${this.t("stair_rail_turn")}</label>
+            <label class="fp3d-check"><input type="checkbox" .checked=${cfg.rail_second} ?disabled=${!admin} @change=${(e: Event) => set({ rail_second: (e.target as HTMLInputElement).checked })} /> ${this.t("stair_rail_second")}</label>
+          </div>`
+        : nothing}
       <label class="fp3d-check fp3d-wide" title=${this.t("stair_down_hint")}>
         <input type="checkbox" .checked=${cfg.down} ?disabled=${!admin} @change=${(e: Event) => toggleDown((e.target as HTMLInputElement).checked)} /> ${this.t("stair_down")}
       </label>
@@ -13276,6 +13306,7 @@ export class Fp3dEditor extends LitElement {
       <p class="fp3d-sub fp3d-wide ${comfortable ? "" : "fp3d-pack-error"}">
         ${this.t("stair_measures", { steps: m.steps, rise: cm(m.rise), going: cm(m.going), measure: cm(m.measure) })} ${comfortable ? "✓" : `– ${this.t("stair_uncomfortable")}`}
       </p>
+      ${turnTop !== null ? html`<p class="fp3d-sub fp3d-wide">${this.t("stair_landing_height", { height: formatNumber(this.hass, turnTop, 2) })}</p>` : nothing}
       <p class="fp3d-sub fp3d-wide">${this.t(cfg.down ? "stair_down_note" : cfg.opening === "headroom" ? "stair_up_note" : "stair_up_note_plain")}</p>
     </div>`;
   }

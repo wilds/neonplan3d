@@ -1003,6 +1003,24 @@ export function stairHoleParts(floors: readonly Floor[], floor: Floor): Vec2[][]
   return [...own, ...stairs];
 }
 
+/** Stairs on the floor below that climb into this floor's opening, built in this floor's coordinates for single-floor / dim views. */
+export function buildBelowStairs(floors: readonly Floor[], floor: Floor): { walls: BufferGeometry; lines: BufferGeometry } | null {
+  const below = floors.filter((f) => f.elevation < floor.elevation).sort((p, q) => q.elevation - p.elevation)[0];
+  if (!below) return null;
+  const climbing = below.furniture.filter(
+    (f) => (STAIR_TYPES.has(f.type) || packItem(f.type)?.hole) && !(isShapedStair(f) && f.stair?.down) && below.elevation + f.h >= floor.elevation - 0.3,
+  );
+  if (!climbing.length) return null;
+  const walls = new GeoBuffer();
+  const lines = new LineBuffer();
+  const shadow = new GeoBuffer();
+  for (const item of climbing) {
+    const base = mountBase(below, item) - (floor.elevation - below.elevation);
+    pushFurniture(walls, lines, shadow, item, base);
+  }
+  return { walls: walls.geometry(), lines: lines.geometry() };
+}
+
 /**
  * The opening a U-stair needs (#742): its whole footprint on the side of the first flight and the landing, but on
  * the second flight's side only up to its top tread. With an even number of risers that flight is a tread shorter

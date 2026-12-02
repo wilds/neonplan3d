@@ -261,12 +261,20 @@ _STAIR_SCHEMA = vol.Schema(
     {
         vol.Optional("shape"): vol.In(["straight", "quarter", "l", "half", "u", "spiral"]),
         vol.Optional("turn"): vol.In(["left", "right"]),
-        vol.Optional("build"): vol.In(["solid", "stringer", "mono", "cantilever"]),
+        vol.Optional("build"): vol.In(["solid", "sloped", "stringer", "mono", "cantilever"]),
         vol.Optional("risers"): bool,
         vol.Optional("steps"): vol.Any(None, vol.All(int, vol.Range(min=2, max=40))),
+        vol.Optional("first_steps"): vol.Any(None, vol.All(int, vol.Range(min=0, max=40))),
+        vol.Optional("turn_steps"): vol.Any(None, vol.In([2, 4, 6])),
+        vol.Optional("second_steps"): vol.Any(None, vol.All(int, vol.Range(min=0, max=40))),
+        vol.Optional("lead_steps"): vol.All(int, vol.Range(min=0, max=40)),
+        vol.Optional("lead_scale"): vol.All(vol.Coerce(float), vol.Range(min=1.0, max=10.0)),
         vol.Optional("run_width"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.4, max=5.0))),
         vol.Optional("down"): bool,
-        vol.Optional("rail"): vol.In(["none", "left", "right", "both"]),
+        vol.Optional("rail"): vol.In(["none", "left", "right", "outer", "inner", "both"]),
+        vol.Optional("rail_first"): bool,
+        vol.Optional("rail_turn"): bool,
+        vol.Optional("rail_second"): bool,
         vol.Optional("opening"): vol.In(["headroom", "full", "none"]),
     }
 )

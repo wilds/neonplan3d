@@ -14,7 +14,7 @@ import type { Floor } from "../model.ts";
 import { ALWAYS, DEG, EDGE_TOP, GeoBuffer, LineBuffer, pushLoft, pushLyingCyl, pushPrism, pushSlab, shade } from "./geo.ts";
 import { hexColor, naturalPalette, palette } from "./palette.ts";
 import { finishTargetOf, finishTargets } from "../finishes.ts";
-import { stairConfig, stairLayout, treadCentre, type StairConfig, type Tread } from "../geometry/stairs.ts";
+import { stairConfig, stairLayout, treadCentre, type StairConfig, type StairLayout, type Tread } from "../geometry/stairs.ts";
 
 const BASE = palette({
   body: 0x172238,
@@ -134,6 +134,29 @@ class Builder {
     const footprint = outline.map(([x, z]) => this.tf(x, z));
     pushPrism(this.buf, ccw(footprint), y0, y1, side, top, { aoFrom: Math.min(0, y0), bottom: true });
     if (edges) for (let i = 0; i < footprint.length; i++) this.line(footprint[i], footprint[(i + 1) % footprint.length], y1, y1, edges);
+  }
+
+  /** A prism whose underside follows a local-coordinate height function (smooth sloped stair soffit). */
+  slopedPrism(
+    outline: readonly Vec2[],
+    y0: (lx: number, lz: number) => number,
+    y1: number,
+    aoFrom: number,
+    side: number,
+    top = side,
+    edges: Color | null = null,
+  ): void {
+    if (outline.length < 3) return;
+    const worldPts = outline.map(([x, z]) => this.tf(x, z));
+    // map world (wx, wz) back to the matching local vertex or linear interpolation along the tread
+    const worldY0 = (wx: number, wz: number): number => {
+      for (let i = 0; i < worldPts.length; i++) {
+        if (Math.hypot(worldPts[i][0] - wx, worldPts[i][1] - wz) < 1e-5) return y0(outline[i][0], outline[i][1]);
+      }
+      return y0(outline[0][0], outline[0][1]);
+    };
+    pushPrism(this.buf, ccw(worldPts), worldY0, y1, side, top, { aoFrom, bottom: true });
+    if (edges) for (let i = 0; i < worldPts.length; i++) this.line(worldPts[i], worldPts[(i + 1) % worldPts.length], y1, y1, edges);
   }
 
   /** A box whose top face is the rectangle `t` (sloped sides): hoods, windscreens, tapered shades. */
@@ -1151,12 +1174,40 @@ const stairSegments = (side: Vec2[]): [Vec2, Vec2][] =>
 
 function shapedStairTreads(b: Builder, cfg: StairConfig, treads: Tread[], rise: number, floor: number): void {
   const thick = cfg.build === "cantilever" ? 0.07 : 0.05;
+  const bodySide = finish?.body ?? finish?.wood ?? C.body;
+  const bodyTop = finish?.bodyTop ?? finish?.woodTop ?? C.bodyTop;
   treads.forEach((t, i) => {
     const centre = treadCentre(t);
     const previous = i === 0 ? 0 : treads[i - 1].top;
     if (cfg.build === "solid") {
       // a solid (concrete) stair: every tread is a block down to the floor the stair stands on
-      b.prism(t.poly, Math.min(floor, t.top), t.top, C.body, C.bodyTop, EDGE_FURN);
+      b.prism(t.poly, Math.min(floor, t.top), t.top, bodySide, bodyTop, EDGE_FURN);
+      return;
+    }
+    if (cfg.build === "sloped") {
+      const slab = Math.max(0.1, rise * 0.7);
+      const yFront = t.landing ? Math.max(floor, Math.min(previous, t.top) - slab) : Math.max(floor, previous - slab);
+      const yBack = t.landing ? yFront : Math.max(floor, t.top - slab);
+      const frontMid: Vec2 = [(t.left[0][0] + t.right[0][0]) / 2, (t.left[0][1] + t.right[0][1]) / 2];
+      const backMid: Vec2 = [
+        (t.left[t.left.length - 1][0] + t.right[t.right.length - 1][0]) / 2,
+        (t.left[t.left.length - 1][1] + t.right[t.right.length - 1][1]) / 2,
+      ];
+      const dx = backMid[0] - frontMid[0];
+      const dz = backMid[1] - frontMid[1];
+      const len2 = dx * dx + dz * dz;
+      b.slopedPrism(
+        t.poly,
+        (lx, lz) => {
+          const u = len2 > 1e-8 ? Math.min(1, Math.max(0, ((lx - frontMid[0]) * dx + (lz - frontMid[1]) * dz) / len2)) : 0;
+          return Math.min(t.top - 0.005, yFront + (yBack - yFront) * u);
+        },
+        t.top,
+        Math.min(0, floor),
+        bodySide,
+        bodyTop,
+        EDGE_FURN,
+      );
       return;
     }
     b.prism(t.poly, t.top - thick, t.top, C.wood, C.woodTop, EDGE_FURN);
@@ -1173,21 +1224,50 @@ function shapedStairTreads(b: Builder, cfg: StairConfig, treads: Tread[], rise: 
   });
 }
 
-function shapedStairRails(b: Builder, cfg: StairConfig, treads: Tread[]): void {
-  const sides: ("left" | "right")[] = cfg.rail === "both" ? ["left", "right"] : cfg.rail === "none" ? [] : [cfg.rail];
+function shapedStairRails(b: Builder, cfg: StairConfig, layout: StairLayout): void {
+  const outer: "left" | "right" = cfg.turn === "right" ? "left" : "right";
+  const inner: "left" | "right" = cfg.turn === "right" ? "right" : "left";
+  const sides: ("left" | "right")[] =
+    cfg.rail === "both" ? ["left", "right"] :
+    cfg.rail === "none" ? [] :
+    cfg.rail === "outer" ? [outer] :
+    cfg.rail === "inner" ? [inner] :
+    [cfg.rail];
+  const singleFlight = cfg.shape === "straight" || cfg.shape === "spiral";
+  const enabled = (i: number): boolean => {
+    if (singleFlight) return true;
+    if (i < layout.first) return cfg.rail_first;
+    if (i < layout.first + layout.turn) return cfg.rail_turn;
+    return cfg.rail_second;
+  };
   for (const side of sides) {
-    const nodes: [number, number, number][] = [];
-    for (const t of treads) for (const p of t[side]) nodes.push([p[0], t.top + STAIR_RAIL_HEIGHT, p[1]]);
-    // one post at the start of every tread (several on one spot, as at a winder's pivot, make a newel post)
-    for (const t of treads) {
-      const p = t[side][0];
-      b.cyl(p[0], p[1], 0.012, t.top, t.top + STAIR_RAIL_HEIGHT, C.metal, C.metal, 6);
-    }
-    for (let i = 1; i < nodes.length; i++) {
-      const [p, q] = [nodes[i - 1], nodes[i]];
-      b.seg(p[0], p[1], p[2], q[0], q[1], q[2], EDGE_GLOW);
-      b.seg(p[0], p[1] - STAIR_RAIL_HEIGHT * 0.55, p[2], q[0], q[1] - STAIR_RAIL_HEIGHT * 0.55, q[2], EDGE_FAINT);
-    }
+    let nodes: [number, number, number][] = [];
+    const flush = () => {
+      for (let i = 1; i < nodes.length; i++) {
+        const [p, q] = [nodes[i - 1], nodes[i]];
+        b.seg(p[0], p[1], p[2], q[0], q[1], q[2], EDGE_GLOW);
+        b.seg(p[0], p[1] - STAIR_RAIL_HEIGHT * 0.55, p[2], q[0], q[1] - STAIR_RAIL_HEIGHT * 0.55, q[2], EDGE_FAINT);
+      }
+      nodes = [];
+    };
+    layout.treads.forEach((t, i) => {
+      if (!enabled(i)) {
+        flush();
+        return;
+      }
+      for (const p of t[side]) nodes.push([p[0], t.top + STAIR_RAIL_HEIGHT, p[1]]);
+      // one post at the start of every tread (several on one spot, as at a winder's pivot, make a newel post)
+      const p0 = t[side][0];
+      b.cyl(p0[0], p0[1], 0.012, t.top, t.top + STAIR_RAIL_HEIGHT, C.metal, C.metal, 6);
+      const isRunEnd = i + 1 >= layout.treads.length || !enabled(i + 1);
+      if (isRunEnd && t[side].length > 1) {
+        const p1 = t[side][t[side].length - 1];
+        if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.01) {
+          b.cyl(p1[0], p1[1], 0.012, t.top, t.top + STAIR_RAIL_HEIGHT, C.metal, C.metal, 6);
+        }
+      }
+    });
+    flush();
   }
 }
 
@@ -1198,7 +1278,7 @@ function shapedStairs(b: Builder, item: { stair?: Partial<StairConfig> | null },
   const floor = cfg.down ? -h : 0;
   if (layout.column > 0) b.cyl(0, 0, layout.column, Math.min(0, floor), cfg.down ? 0 : h, C.metal, C.metal, 12, EDGE_FURN);
   shapedStairTreads(b, cfg, layout.treads, layout.rise, floor);
-  shapedStairRails(b, cfg, layout.treads);
+  shapedStairRails(b, cfg, layout);
 }
 
 /**
