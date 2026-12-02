@@ -923,7 +923,6 @@ SURROUNDINGS_SCHEMA = vol.Schema(
     }
 )
 
-
 def _plan_items(items: dict[str, Any]) -> dict[str, Any]:
     """Check the items a plan carries itself; each is kept under its own id, without the format's empty defaults."""
     out = {}
@@ -937,6 +936,19 @@ def _plan_items(items: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# two places, each known in the plan (metres) and in a robot's map grid, tie the grid to the plan
+VACUUM_MAP_SCHEMA = vol.Schema(
+    {
+        vol.Required("a"): _POINT,
+        vol.Required("ga"): _POINT,
+        vol.Required("b"): _POINT,
+        vol.Required("gb"): _POINT,
+        # the robot's grid runs the other way round than the plan does (its y grows along plan -z)
+        vol.Optional("mirror", default=False): bool,
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+
 SETTINGS_SCHEMA = vol.Schema(
     {
         vol.Required("wall_exterior"): vol.All(vol.Coerce(float), vol.Range(min=0.02, max=1)),
@@ -944,6 +956,8 @@ SETTINGS_SCHEMA = vol.Schema(
         vol.Required("grid"): vol.All(vol.Coerce(float), vol.Range(min=0.01, max=1)),
         # direction of north in the plan, degrees clockwise from "up"
         vol.Optional("north", default=0): vol.All(vol.Coerce(float), vol.Range(min=-360, max=360)),
+        # a robot vacuum's own map on the plan (live/vacuum-map.ts)
+        vol.Optional("vacuum_map", default=None): vol.Any(None, VACUUM_MAP_SCHEMA),
         # lengths in the editor: metric or imperial (None = Home Assistant's unit system); storage stays metric
         vol.Optional("units", default=None): vol.Any(None, vol.In(["metric", "imperial"])),
         # located people in 3D: a neon figure (None = default), a pin, or not at all

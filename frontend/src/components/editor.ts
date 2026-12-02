@@ -13,6 +13,7 @@ import { fetchImage, getLicense, importPack, listHistory, restoreSnapshot, store
 import { copyFloor, download, exportFile, parseExport } from "../transfer.ts";
 import { carEntities, type CarEntities, areaEntities, autoPlace, colorCapable, findSensorRoom, hiddenInHa, CLIMATE_CLASSES, defaultHeight, entityName, entityAreaId, furnitureEntities, groupByDevice, hasScreen, isMediaFurniture, isPlaceable, isRoomClimateSensor, kindOf, openingEntities, otherAreaEntities, pictureRuleMatches, roomClimateSensors, roomPanelEntities, unassignedEntities, windowPosition, type ClimateKey } from "../devices.ts";
 import { furnitureSymbol } from "./furniture2d.ts";
+import { calibrationFrom, calibrationFromRooms, gridPlaces, gridRooms, mapCamera, nudgeCalibration, type CalibrationNudge, type Place } from "../live/vacuum-map.ts";
 import { DEFAULT_STAIR, STAIR_BUILDS, STAIR_OPENINGS, STAIR_RAILS, STAIR_SHAPES, STAIR_SIZES, stairConfig, stairLayout, treadCentre, type StairConfig, type StairShape } from "../geometry/stairs.ts";
 import { clipConvex, netRoomArea } from "../geometry/area.ts";
 import { areaText, formatImperial, lengthText, lengthUnit, parseLength, unitLabel, type LengthUnit } from "../units.ts";
@@ -93,6 +94,7 @@ import {
   DEFAULT_HOLOGRAM,
   type HologramSettings,
   type StartView,
+  type VacuumCalibration,
   FURNITURE_SIZE,
   FURNITURE_TYPES,
   canLift,
@@ -471,6 +473,7 @@ export class Fp3dEditor extends LitElement {
     _wallFrame: { state: true },
     _wallPicTick: { state: true },
     _wallPick: { state: true },
+    _pickPoint: { state: true },
     _runMode: { state: true },
     _techMode: { state: true },
     _feedKind: { state: true },
@@ -645,6 +648,8 @@ export class Fp3dEditor extends LitElement {
   private declare _wallPicTick: number;
   /** The toolbar's wall view button is on: the next tap on a wall in the plan opens it. */
   private declare _wallPick: boolean;
+  /** One-shot point pick on the plan (e.g. calibrating a robot vacuum's map). */
+  private declare _pickPoint: { prompt: string; done: (pt: Vec2 | null) => void } | null;
   /** Pool Pro in the wall view: laying a pipe, or placing a ball valve or sight glass on one. */
   private declare _runMode: "draw" | "valve" | "sight" | "hole_wall" | "hole_floor" | "tee" | "y" | "feed" | "erase" | null;
   /** Pool Pro, "Technik zeichnen": the wall view draws the technical room (devices, lines from outside, pipes). */
@@ -836,6 +841,7 @@ export class Fp3dEditor extends LitElement {
     this._wallFrame = null;
     this._wallPicTick = 0;
     this._wallPick = false;
+    this._pickPoint = null;
     this._runMode = null;
     this._runDraft = null;
     this._runSel = null;
@@ -1720,6 +1726,12 @@ export class Fp3dEditor extends LitElement {
     }
     const world = this.toWorld(...local);
     const target = e.target as Element;
+    if (this._pickPoint) {
+      const done = this._pickPoint.done;
+      this._pickPoint = null;
+      done(world);
+      return;
+    }
     if (this._wallPick) {
       this.pickWall(world);
       return;
@@ -3573,6 +3585,12 @@ export class Fp3dEditor extends LitElement {
     } else if (e.key === "Enter" && this.drawingPoints) {
       this.closeDraft();
     } else if (e.key === "Escape") {
+      if (this._pickPoint) {
+        const done = this._pickPoint.done;
+        this._pickPoint = null;
+        done(null);
+        return;
+      }
       if (this._ctx) {
         this._ctx = null;
         return;
@@ -7219,7 +7237,7 @@ export class Fp3dEditor extends LitElement {
               ${this._tool === "roof" ? svg`${this.renderRoofSections()}${this.renderRoofWindows()}` : this._tool === "energy" ? svg`${this.renderRoofSections()}${this.renderSolarFields()}${this.renderCables()}${this.renderEnergyMarkers()}` : this._tool === "pool" && floor && this.pipeRules ? this.renderPoolPlan(floor) : nothing} ${this.renderDraft()} ${this.renderGuides()}
             </svg>
             ${this.renderContext()}
-            <p class="fp3d-hint ${this._fixedHint ? "fp3d-hint-fixed" : ""}">${!floor ? this.t("hint_empty") : this._bgMap ? this.t(`bg_map_${this._bgMap.length + 1}` as I18nKey) : this._wallPick ? this.t("hint_wall_pick") : this._fixedHint ? this.t("fixed_drag_hint") : this._tool === "outdoor" && this._outdoorFree ? this.t("hint_outdoor_free") : this._tool === "pool" && this._jointPlace ? this.t("hint_joint_place") : this._tool === "pool" && this._pipeMode ? this.t(!this.poolArea ? "hint_pipe_pool" : this._pipeDraft ? "hint_pipe_next" : "hint_pipe_start") : this._tool === "pool" && released("pool") ? this.t("hint_pool_tech") : this.t(`hint_${this._tool}` as I18nKey)}</p>
+            <p class="fp3d-hint ${this._fixedHint ? "fp3d-hint-fixed" : ""}">${!floor ? this.t("hint_empty") : this._pickPoint ? this._pickPoint.prompt : this._bgMap ? this.t(`bg_map_${this._bgMap.length + 1}` as I18nKey) : this._wallPick ? this.t("hint_wall_pick") : this._fixedHint ? this.t("fixed_drag_hint") : this._tool === "outdoor" && this._outdoorFree ? this.t("hint_outdoor_free") : this._tool === "pool" && this._jointPlace ? this.t("hint_joint_place") : this._tool === "pool" && this._pipeMode ? this.t(!this.poolArea ? "hint_pipe_pool" : this._pipeDraft ? "hint_pipe_next" : "hint_pipe_start") : this._tool === "pool" && released("pool") ? this.t("hint_pool_tech") : this.t(`hint_${this._tool}` as I18nKey)}</p>
           </div>
           ${this._split && !this.narrow
             ? html`<div class="fp3d-split-handle" title=${this.t("split_handle_hint")} @pointerdown=${this.onSplitDown}></div>`
@@ -14853,14 +14871,15 @@ export class Fp3dEditor extends LitElement {
         : nothing}
       ${isRobotVacuum(f.type)
         ? html`<div class="fp3d-form fp3d-links">
-            ${this.entitySelect(
-              this.t("furn_robot_room"),
-              f.room_sensor ?? null,
-              robotRoomSensor(hass, furnitureEntities(hass, this._doc.floors).get(f.id)?.entity ?? null, null),
-              this.entityOptions((id) => numberish(id)),
-              (v) => this.updateFurniture({ room_sensor: v }),
-            )}
-          </div>`
+              ${this.entitySelect(
+                this.t("furn_robot_room"),
+                f.room_sensor ?? null,
+                robotRoomSensor(hass, furnitureEntities(hass, this._doc.floors).get(f.id)?.entity ?? null, null),
+                this.entityOptions((id) => numberish(id)),
+                (v) => this.updateFurniture({ room_sensor: v }),
+              )}
+            </div>
+            ${this.renderRobotMapBlock(f)}`
         : nothing}
       ${f.type === "fridge_smart"
         ? html`<div class="fp3d-form fp3d-links">
@@ -14871,6 +14890,88 @@ export class Fp3dEditor extends LitElement {
         : nothing}
       ${hasScreen(f.type) ? this.renderPictureRules(f) : nothing}
       <p class="fp3d-sub">${this.t(lamp ? (f.type === "lamp_pendant" ? "lamp_hint_pendant" : "lamp_hint") : media ? "furn_links_hint_tv" : isRobotVacuum(f.type) ? "robot_hint" : "furn_links_hint")}</p>`;
+  }
+
+  /**
+   * Where the robot and its dock are right now. Some integrations only fill the map camera's attributes while they
+   * render a frame, so asking for the picture is what makes the position current; the wait is for that frame to
+   * arrive, and short enough not to be noticed when it does not change anything.
+   */
+  private async currentRobotPlaces(): Promise<{ at: [number, number] | null; dock: [number, number] | null }> {
+    const camera = this.hass ? mapCamera(this.hass) : null;
+    if (!this.hass || !camera) return { at: null, dock: null };
+    const stamp = () => {
+      const attributes = this.hass?.states[camera]?.attributes ?? {};
+      return `${String(attributes.render_count ?? "")}|${JSON.stringify(attributes.vacuum_position ?? null)}`;
+    };
+    const before = stamp();
+    try {
+      await this.hass.fetchWithAuth?.(`/api/camera_proxy/${camera}`);
+    } catch {
+      // the picture is only a way to make the robot render; without it the attributes may simply be older
+    }
+    for (let i = 0; i < 8 && stamp() === before; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    return gridPlaces(this.hass, camera);
+  }
+
+  /** Buttons that shift, turn and scale a calibration by hand, for a fitted map that sits a little off (#109). */
+  private robotNudgeRow(cal: VacuumCalibration) {
+    const step = (nudge: CalibrationNudge) => this.setSettings({ vacuum_map: nudgeCalibration(cal, nudge) });
+    const btn = (label: string, title: string, nudge: CalibrationNudge) =>
+      html`<button class="fp3d-btn" title=${title} aria-label=${title} ?disabled=${!this.isAdmin} @click=${() => step(nudge)}>${label}</button>`;
+    const [move, turn, grow] = [this.t("robot_cal_nudge_move"), this.t("robot_cal_nudge_turn"), this.t("robot_cal_nudge_grow")];
+    return html`<p class="fp3d-sub fp3d-wide">${this.t("robot_cal_nudge")}</p>
+      <div class="fp3d-wide" style="display:flex;flex-wrap:wrap;gap:6px">
+        ${btn("←", move, { move: [-0.1, 0] })}${btn("→", move, { move: [0.1, 0] })}${btn("↑", move, { move: [0, -0.1] })}${btn("↓", move, { move: [0, 0.1] })}
+        ${btn("⟲", turn, { turn: -1 })}${btn("⟳", turn, { turn: 1 })}${btn("−", grow, { grow: 0.99 })}${btn("+", grow, { grow: 1.01 })}
+      </div>`;
+  }
+
+  /** Calibrate a robot vacuum's own map onto the plan (from its rooms, by tapping its current spot, or by hand). */
+  private renderRobotMapBlock(f: Furniture) {
+    const cal = this._doc.settings.vacuum_map ?? null;
+    const camera = this.hass ? mapCamera(this.hass) : null;
+    const places = this.hass ? gridPlaces(this.hass, camera) : { at: null, dock: null };
+    const cells = cal ? Math.hypot(cal.gb[0] - cal.ga[0], cal.gb[1] - cal.ga[1]) : 0;
+    const metres = cal && cells > 0 ? Math.hypot(cal.b[0] - cal.a[0], cal.b[1] - cal.a[1]) / cells : 0;
+    const robotRooms = this.hass ? gridRooms(this.hass, camera) : [];
+    const floor = this._doc.floors.find((fl) => fl.furniture.some((f2) => f2.id === f.id));
+    const fromRooms = () => {
+      if (!floor) return;
+      const res = calibrationFromRooms(floor.rooms, robotRooms, cal?.mirror ?? false);
+      if (res.cal) this.setSettings({ vacuum_map: res.cal });
+      else alert(this.t(res.reason === "rooms" ? "robot_cal_rooms_none" : "robot_cal_rooms_bad", { n: res.matched.length }));
+    };
+    const pick = () => {
+      this._pickPoint = {
+        prompt: this.t("robot_cal_doing"),
+        done: (point) => {
+          if (!point) return;
+          void this.currentRobotPlaces().then((fresh) => {
+            if (!fresh.at || !fresh.dock) return;
+            const dock: Place = { plan: [f.x, f.z], grid: fresh.dock };
+            const res = calibrationFrom(dock, { plan: point, grid: fresh.at }, cal?.mirror ?? false);
+            if (res.cal) this.setSettings({ vacuum_map: res.cal });
+          });
+        },
+      };
+    };
+    return html`<div class="fp3d-form fp3d-links">
+      <p class="fp3d-sub fp3d-wide">${this.t(places.at && places.dock ? (cal ? "robot_cal_done" : "robot_cal_none") : "robot_cal_need", { m: metres.toFixed(2) })}</p>
+      ${robotRooms.length >= 2
+        ? html`<button class="fp3d-btn fp3d-wide" ?disabled=${!this.isAdmin || !floor} @click=${fromRooms}>${this.t("robot_cal_rooms", { n: robotRooms.length })}</button>`
+        : nothing}
+      <button class="fp3d-btn fp3d-wide" ?disabled=${!this.isAdmin || !places.at || !places.dock} @click=${pick}>${this.t("robot_cal_do")}</button>
+      ${cal
+        ? html`<label class="fp3d-check fp3d-wide"
+            ><input type="checkbox" .checked=${!!cal.mirror} ?disabled=${!this.isAdmin} @change=${(ev: Event) => this.setSettings({ vacuum_map: { ...cal, mirror: (ev.target as HTMLInputElement).checked } })} />
+            ${this.t("robot_cal_mirror")}</label
+          >`
+        : nothing}
+      ${cal ? this.robotNudgeRow(cal) : nothing}
+      ${cal ? html`<button class="fp3d-btn fp3d-wide" ?disabled=${!this.isAdmin} @click=${() => this.setSettings({ vacuum_map: null })}>${this.t("robot_cal_forget")}</button>` : nothing}
+      <p class="fp3d-sub fp3d-wide">${this.t("robot_cal_hint")}</p>
+    </div>`;
   }
 
   /** Parking spot: presence sensor, the vehicle shown, its size, and an optional vehicle type sensor. */

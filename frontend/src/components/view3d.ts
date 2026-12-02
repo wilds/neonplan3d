@@ -47,6 +47,7 @@ import { roomTiles } from "../room-bar.ts";
 import { alertColor, alertEntities, alertSources, alertText, findAlerts, isOutage, type Alert, type AlertSources } from "../alerts.ts";
 import { iconPath, iconSvg, mdiIcon } from "../icons.ts";
 import { neonSignPicture, signLight, signLines, signText, signValue } from "../neon-sign.ts";
+import { mapCamera, readVacuum } from "../live/vacuum-map.ts";
 import { applianceIdle, applianceOf, type ApplianceKind, binColors, calendarItems, type DayEvent, fetchDayEvents, binDue, binNext, binOut, binOutToggleable, binTagsShown, doorsOf, fetchPickups, FinishedMemory, fridgeOpenTooLong, groupTags, hassCountry, isFinishedState, mailboxPost, nextFridgeCheck, plantThirsty, remainingMinutes, remainingText, servicesDue, setHouseholdCountry, wasteCalendars, isPackPlant, type HouseholdItem, type HouseholdTag, type Pickup } from "../household.ts";
 import { deviceSensors, energySummary, pvWithStrings, stringsPower, fetchSolarRows, fetchTodayChange, fieldLevels, fieldPowers, findConsumers, flowColor, flowSegments, gridPoint, powerSensorFor, readPower, solarCurvePath, solarDayFromStats, type Consumer, type EnergySummary, type StatRow } from "../energy.ts";
 import { fieldFace, fieldSize, roofFaces, roofWindowRoom } from "../solar.ts";
@@ -3942,6 +3943,10 @@ export class Fp3dView3d extends LitElement {
   /** Robot vacuums (docks with a vacuum entity): where they rest and what they do. */
   private robotInfos(hass: HomeAssistant, b: Building): RobotInfo[] {
     const out: RobotInfo[] = [];
+    // the robot's own map: a camera that describes one, and the two places that tie its grid to the plan
+    const camera = mapCamera(hass);
+    const live = readVacuum(hass, camera, b.settings.vacuum_map ?? null);
+    let liveTaken = false;
     for (const floor of b.floors) {
       for (const f of floor.furniture) {
         if (!isRobotVacuum(f.type)) continue;
@@ -3965,7 +3970,32 @@ export class Fp3dView3d extends LitElement {
         const on = (reported && b.floors.find((fl) => fl.id === reported.floor.id)) || floor;
         const room = reported?.room ?? rooms.find((r) => pointInPolygon(rest, r.points));
         const obstacles = mode === "cleaning" && room ? this.robotObstacles(on, room.points) : [];
-        out.push({ id: f.id, floorId: on.id, rest, restHeading: -a, mode, room: room?.points ?? null, roomId: room?.id ?? null, obstacles, ...(pack ? { model: { type: f.type, w: f.w, d: f.d, h: f.h } } : {}) });
+        // the first robot vacuum takes the map the camera describes: it shows where that robot really is
+        // and where it has been, instead of the lanes this view invents for the room
+        // a robot map is only as current as the last frame something asked of the camera: while it cleans, a
+        // pose from minutes ago would nail it to the wrong spot for good, so an old one is not used at all
+        const seenAt = camera ? Date.parse(hass.states[camera]?.last_updated ?? "") : Number.NaN;
+        const fresh = !Number.isFinite(seenAt) || Date.now() - seenAt < 2 * 60 * 1000;
+        const own = entity?.startsWith("vacuum.") && live && !liveTaken && (fresh || (mode !== "cleaning" && mode !== "returning")) ? live : null;
+        if (own) liveTaken = true;
+        // when it stopped cleaning: its pad fades ten minutes later, so a finished clean does not lie on the
+        // floor all day — the timeline is where the day stays
+        const stoppedAt = entity ? Date.parse(hass.states[entity]?.last_changed ?? "") : Number.NaN;
+        const settledAt = mode === "cleaning" || mode === "returning" ? null : Number.isFinite(stoppedAt) ? stoppedAt : null;
+        out.push({
+          id: f.id,
+          floorId: on.id,
+          rest,
+          restHeading: -a,
+          mode,
+          room: room?.points ?? null,
+          roomId: room?.id ?? null,
+          obstacles,
+          track: own?.path ?? null,
+          pose: own?.pose ?? null,
+          settledAt,
+          ...(pack ? { model: { type: f.type, w: f.w, d: f.d, h: f.h } } : {}),
+        });
       }
     }
     return out;

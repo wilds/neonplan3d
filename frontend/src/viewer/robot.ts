@@ -10,6 +10,8 @@ export interface RobotInfo {
   /** Furniture item (the dock). */
   id: string;
   floorId: string;
+  /** Height of the floor above the ground (metres), so the robot drives on its own floor. */
+  y?: number;
   /** Where the robot rests: in front of its dock, facing away from it (radians). */
   rest: Vec2;
   restHeading: number;
@@ -22,6 +24,12 @@ export interface RobotInfo {
   obstacles?: Vec2[][];
   /** A pack's dock: the robot is built from the pack's own robot parts (its type and the item's size), #645. */
   model?: { type: string; w: number; d: number; h: number };
+  /** Where the robot has driven, from its own map (plan metres). */
+  track?: Vec2[][] | null;
+  /** Where the robot stands and faces right now, from its own map (null = use the room's lanes). */
+  pose?: { x: number; z: number; heading: number } | null;
+  /** Epoch ms when it last settled (stopped cleaning): the pad stays for ten minutes, then fades. */
+  settledAt?: number | null;
 }
 
 /** Driving speed (m/s) and turning speed (rad/s). */

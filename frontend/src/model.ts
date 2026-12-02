@@ -880,6 +880,12 @@ export interface BuildingSettings extends StylePlan {
   favorites?: string[];
   /** Own buttons in the central menu (D143). */
   buttons?: CustomButton[];
+  /**
+   * A robot vacuum's own map, tied to the plan: two places known in both the plan (m) and the robot's
+   * map grid. Without it the robot's trail and pose cannot be placed, and the 3D view keeps the lanes
+   * it invents for the room (see live/vacuum-map.ts).
+   */
+  vacuum_map?: VacuumCalibration | null;
   wall_exterior: number;
   wall_interior: number;
   grid: number;
@@ -955,6 +961,23 @@ export interface BuildingSettings extends StylePlan {
    * type "pack:plan:<id>" is drawn from it on every device, with or without the module.
    */
   items?: Record<string, PackItem> | null;
+}
+
+/** Two places, each known in the plan (m) and in a robot's map grid. */
+export interface VacuumCalibration {
+  /** Plan position of the first place. */
+  a: [number, number];
+  /** The robot's grid position there. */
+  ga: [number, number];
+  /** Plan position of the second place. */
+  b: [number, number];
+  /** The robot's grid position there. */
+  gb: [number, number];
+  /**
+   * The robot's grid runs the other way round than the plan does: its y grows along plan -z. Two places
+   * cannot tell a mirror from a turn (both put them exactly where they belong), so it has to be stated.
+   */
+  mirror?: boolean;
 }
 
 /** A camera position around the house: azimuth and polar angle (radians) and the distance (m). */
