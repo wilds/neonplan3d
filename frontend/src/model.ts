@@ -1298,6 +1298,8 @@ export function gateSpans(a: OutdoorArea): GateSpan[] {
 }
 
 /** Area outside the house (lawn, terrace, pool, hedge …), drawn like a room. */
+export type BalconyEdgeGuard = "none" | "wall_full" | "wall_default" | "rail_only";
+
 export interface OutdoorArea {
   id: string;
   type: OutdoorType;
@@ -1315,10 +1317,16 @@ export interface OutdoorArea {
   slope_dir?: SlopeDir;
   /** Fences and pergolas: the closing edge (last point back to the first) is left out, so a fence can lean against the house. */
   open?: boolean;
-  /** Fence: low wall (muretto) under the fence. */
+  /** Fence / balcony: low wall (muretto) under the fence or railing. */
   wall?: boolean;
-  /** Fence: height of the low wall (muretto) in m (null = 0.4 m). */
+  /** Fence / balcony: height of the low wall (muretto) in m (null = 0.4 m). */
   wall_height?: number | null;
+  /** Balcony: thickness of the low wall (muretto) in m (null = 0.1 m), extending inward from the edge. */
+  wall_thickness?: number | null;
+  /** Balcony: per-edge guard override (by index in `points`; null = default). */
+  edge_guards?: (BalconyEdgeGuard | null)[];
+  /** Balcony (legacy): edges (by index in `points`) where the parapet/railing is omitted. */
+  no_rail?: boolean[];
   /** Pergola: diagonal X-bracing on every side. */
   bracing?: boolean;
   /** Fences: gates cut into the edges (#818), each opening with its entity. */

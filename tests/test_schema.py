@@ -578,10 +578,13 @@ def test_shaped_stair_round_trips() -> None:
         "turn_steps": 4,
         "second_steps": 8,
         "lead_steps": 2,
-        "lead_scale": 1.8,
+        "lead_scale": 6.5,
         "run_width": 0.95,
         "down": False,
-        "rail": "both",
+        "rail": "outer",
+        "rail_first": True,
+        "rail_turn": False,
+        "rail_second": True,
         "opening": "full",
     }
     parsed = FURNITURE_SCHEMA({**base, "stair": stair})

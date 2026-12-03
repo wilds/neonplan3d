@@ -412,29 +412,104 @@ export function pushOutdoor(buf: GeoBuffer, lines: LineBuffer, floor: Floor, wat
         break;
       }
       case "balcony": {
-        // a thin slab at the floor's level and a see-through railing of bars; no railing along the
-        // house wall, so the balcony doors behind it stay open to view (#253)
+        // a thin slab at the floor's level, optional inward low parapet wall (muretto), and a see-through railing of bars;
+        // `height` is the total protection height (>= 0.4 m); `wall_height` (<= height) is the parapet share of that height;
+        // no protection along the house wall (#253), and per-edge overrides in `edge_guards` (or legacy `no_rail`)
         const slab = 0.18;
         pushPrism(buf, poly, g - slab, g + look.top, look.side, look.color, { aoFrom: g - slab });
         outline(() => g + look.top + 0.004);
-        const rail = a.height && a.height > 0.3 ? a.height : 1.0;
+        const totalH = Math.min(2, Math.max(0.4, a.height ?? 1.0));
+        const defaultWallH = Math.min(totalH, Math.max(0.05, a.wall_height ?? 0.4));
+        const wallT = Math.min(0.6, Math.max(0.03, a.wall_thickness ?? 0.1));
         const bar = shade(0x8fb4ff, 0.42);
         const top = shade(0x37e0ff, 0.55);
-        for (let i = 0; i < poly.length; i++) {
-          const p = poly[i];
-          const q = poly[(i + 1) % poly.length];
+        const pts = a.points;
+        const nPts = pts.length;
+        const y0 = g + look.top;
+        const edgeWallH: number[] = new Array(nPts).fill(0);
+        const edgeRail: number[] = new Array(nPts).fill(0);
+        for (let i = 0; i < nPts; i++) {
+          const p = pts[i];
+          const q = pts[(i + 1) % nPts];
           if (againstWall(floor, a, p, q)) continue;
+          const mode = a.edge_guards?.[i] ?? (a.no_rail?.[i] ? "none" : null);
+          if (mode === "none") continue;
+          if (mode === "wall_full") {
+            edgeWallH[i] = totalH;
+          } else if (mode === "wall_default") {
+            edgeWallH[i] = defaultWallH;
+          } else if (mode === "rail_only") {
+            edgeRail[i] = totalH;
+          } else {
+            const wh = a.wall ? defaultWallH : 0;
+            edgeWallH[i] = wh;
+            edgeRail[i] = Math.max(0, totalH - wh);
+          }
+        }
+        const s = signedArea(pts) >= 0 ? 1 : -1;
+        const normals: (Vec2 | null)[] = pts.map((p, i) => {
+          const q = pts[(i + 1) % nPts];
+          const dx = q[0] - p[0];
+          const dz = q[1] - p[1];
+          const l = Math.hypot(dx, dz);
+          return l < 1e-6 ? null : [(-s * dz) / l, (s * dx) / l];
+        });
+        const hasWall = edgeWallH.map((wh, i) => wh > 0 && normals[i] !== null);
+        const innerAt = (k: number, edgeIdx: number): Vec2 => {
+          const p = pts[k];
+          const prev = (k - 1 + nPts) % nPts;
+          const n1 = hasWall[prev] ? normals[prev] : null;
+          const n2 = hasWall[k] ? normals[k] : null;
+          if (n1 && n2) {
+            const denom = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+            const bx = n1[0] + n2[0];
+            const bz = n1[1] + n2[1];
+            if (denom > 0.25) {
+              const sc = wallT / denom;
+              return [p[0] + bx * sc, p[1] + bz * sc];
+            }
+            const bl = Math.hypot(bx, bz);
+            const fb = normals[edgeIdx]!;
+            return bl > 1e-6 ? [p[0] + (bx / bl) * Math.min(2.5 * wallT, wallT / 0.25), p[1] + (bz / bl) * Math.min(2.5 * wallT, wallT / 0.25)] : [p[0] + fb[0] * wallT, p[1] + fb[1] * wallT];
+          }
+          const n = n1 ?? n2 ?? normals[edgeIdx]!;
+          return [p[0] + n[0] * wallT, p[1] + n[1] * wallT];
+        };
+        for (let i = 0; i < nPts; i++) {
+          const wh = edgeWallH[i];
+          const rh = edgeRail[i];
+          if ((wh <= 0 && rh <= 0.001) || !normals[i]) continue;
+          const next = (i + 1) % nPts;
+          const p = pts[i];
+          const q = pts[next];
           const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-          const y0 = g + look.top;
-          lines.seg([p[0], y0 + rail, p[1]], [q[0], y0 + rail, q[1]], top, ALWAYS);
-          lines.seg([p[0], y0 + 0.1, p[1]], [q[0], y0 + 0.1, q[1]], bar, ALWAYS);
-          // bars every 12 cm, posts at the ends
-          const n = Math.max(1, Math.round(len / 0.12));
-          for (let k = 0; k <= n; k++) {
-            const t = k / n;
-            const x = p[0] + (q[0] - p[0]) * t;
-            const z = p[1] + (q[1] - p[1]) * t;
-            lines.seg([x, y0, z], [x, y0 + rail, z], k === 0 || k === n ? top : bar, ALWAYS);
+          if (len < 1e-6) continue;
+          let pIn = p;
+          let qIn = q;
+          if (wh > 0) {
+            pIn = innerAt(i, i);
+            qIn = innerAt(next, i);
+            pushPrism(buf, ccw([p, q, qIn, pIn]), y0, y0 + wh, look.side, look.color, { aoFrom: y0 - 1 });
+            if (a.outline !== false) {
+              lines.seg([p[0], y0 + wh, p[1]], [q[0], y0 + wh, q[1]], edge, ALWAYS);
+              lines.seg([pIn[0], y0 + wh, pIn[1]], [qIn[0], y0 + wh, qIn[1]], edge, ALWAYS);
+            }
+          }
+          if (rh > 0.001) {
+            const yRail = y0 + wh;
+            const rp: Vec2 = wh > 0 ? [(p[0] + pIn[0]) * 0.5, (p[1] + pIn[1]) * 0.5] : p;
+            const rq: Vec2 = wh > 0 ? [(q[0] + qIn[0]) * 0.5, (q[1] + qIn[1]) * 0.5] : q;
+            const rLen = Math.hypot(rq[0] - rp[0], rq[1] - rp[1]) || len;
+            lines.seg([rp[0], yRail + rh, rp[1]], [rq[0], yRail + rh, rq[1]], top, ALWAYS);
+            lines.seg([rp[0], yRail + Math.min(0.1, rh * 0.5), rp[1]], [rq[0], yRail + Math.min(0.1, rh * 0.5), rq[1]], bar, ALWAYS);
+            // bars every 12 cm, posts at the ends
+            const n = Math.max(1, Math.round(rLen / 0.12));
+            for (let k = 0; k <= n; k++) {
+              const t = k / n;
+              const x = rp[0] + (rq[0] - rp[0]) * t;
+              const z = rp[1] + (rq[1] - rp[1]) * t;
+              lines.seg([x, yRail, z], [x, yRail + rh, z], k === 0 || k === n ? top : bar, ALWAYS);
+            }
           }
         }
         break;

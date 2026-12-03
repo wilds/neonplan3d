@@ -68,6 +68,7 @@ import { type CarLinks, type Background, OUTDOOR_TOP, sidelightLayout, DEFAULT_W
   AVAILABLE_ALARM_MODES,
   type AlarmSettings,
   isWeatherStation,
+  type BalconyEdgeGuard,
 } from "../model.ts";
 import { furnishRoom, PACKAGES, type PackageId } from "../packages.ts";
 import { edgeReach, freeOpeningTurned, generateWalls, locateOpening, openingHost, pointOnRoomEdge, type Wall, type WallSource } from "../geometry/walls.ts";
@@ -2170,6 +2171,8 @@ export class Fp3dEditor extends LitElement {
         const q = a.points[(i + 1) % a.points.length];
         const first = Math.hypot(q[0] - p[0], q[1] - p[1]) / 2;
         a.points.splice(i + 1, 0, [round((p[0] + q[0]) / 2), round((p[1] + q[1]) / 2)]);
+        if (a.no_rail) a.no_rail.splice(i + 1, 0, !!a.no_rail[i]);
+        if (a.edge_guards) a.edge_guards.splice(i + 1, 0, a.edge_guards[i] ?? null);
         // gates behind the new corner move to the second half of the split edge, later edges move up by one
         for (const g of a.gates ?? []) {
           if (g.edge > i) g.edge += 1;
@@ -3319,7 +3322,14 @@ export class Fp3dEditor extends LitElement {
       const prev = (i - 1 + n) % n;
       // the two edges at the removed corner merge: their gates lose their place, later edges move up by one
       const gates = a.gates?.filter((g) => g.edge !== i && g.edge !== prev).map((g) => ({ ...g, edge: g.edge > i ? g.edge - 1 : g.edge }));
-      this.updateOutdoor({ points: a.points.filter((_, k) => k !== i).map((p) => [...p] as Vec2), ...(a.gates ? { gates: gates?.length ? gates : undefined } : {}) });
+      const noRail = a.no_rail?.filter((_, k) => k !== i);
+      const edgeGuards = a.edge_guards?.filter((_, k) => k !== i);
+      this.updateOutdoor({
+        points: a.points.filter((_, k) => k !== i).map((p) => [...p] as Vec2),
+        ...(a.gates ? { gates: gates?.length ? gates : undefined } : {}),
+        ...(a.no_rail ? { no_rail: noRail?.some(Boolean) ? noRail : undefined } : {}),
+        ...(a.edge_guards ? { edge_guards: edgeGuards?.some((x) => x != null) ? edgeGuards : undefined } : {}),
+      });
     };
     // a round or oval pool is made from its box: its corners are not edited one by one
     if (a.pool_shape) return nothing;
@@ -8073,7 +8083,16 @@ export class Fp3dEditor extends LitElement {
               this.updateOutdoor({ height: h, ...(a.wall && a.wall_height && a.wall_height >= h ? { wall_height: Math.max(0.05, round(h - 0.1)) } : {}) });
             }, 0.05, 0.1)
           : a.type === "balcony"
-            ? this.len(this.t("balcony_rail"), a.height ?? 1, (v) => this.updateOutdoor({ height: Math.min(2, Math.max(0.4, round(v))) }), 0.05, 0.4)
+            ? (() => {
+                const totalH = Math.min(2, Math.max(0.4, a.height ?? 1));
+                return this.len(this.t("balcony_rail"), totalH, (v) => {
+                  const h = Math.min(2, Math.max(0.4, round(v)));
+                  this.updateOutdoor({
+                    height: h,
+                    ...(a.wall && (a.wall_height ?? 0.4) > h ? { wall_height: h } : {}),
+                  });
+                }, 0.05, 0.4);
+              })()
             : a.type === "terrace" || a.type === "driveway"
               ? this.len(this.t("outdoor_thickness"), a.thickness ?? OUTDOOR_TOP[a.type], (v) => this.updateOutdoor({ thickness: Math.abs(round(v) - OUTDOOR_TOP[a.type]) < 0.001 ? null : Math.min(20, Math.max(0.01, round(v))) }), 0.02, 0.01)
               : nothing}
@@ -8112,6 +8131,30 @@ export class Fp3dEditor extends LitElement {
               : nothing}`
           : nothing}
         ${a.type === "fence" ? this.renderFenceGates(a) : nothing}
+        ${a.type === "balcony"
+          ? (() => {
+              const totalH = Math.min(2, Math.max(0.4, a.height ?? 1));
+              const wallH = Math.min(totalH, Math.max(0.05, a.wall_height ?? 0.4));
+              return html`<label class="fp3d-check fp3d-wide"
+                  ><input type="checkbox" .checked=${!!a.wall} ?disabled=${!admin} @change=${(ev: Event) => {
+                    const on = (ev.target as HTMLInputElement).checked;
+                    this.updateOutdoor({
+                      wall: on || undefined,
+                      wall_height: on ? wallH : undefined,
+                      ...(on ? {} : { wall_thickness: undefined }),
+                    });
+                  }} />
+                  ${this.t("balcony_wall")}</label
+                >
+                ${a.wall
+                  ? html`${this.len(this.t("balcony_wall_height"), wallH, (v) => {
+                        this.updateOutdoor({ wall_height: Math.min(totalH, Math.max(0.05, round(v))) });
+                      }, 0.05, 0.05)}
+                      ${this.len(this.t("balcony_wall_thickness"), a.wall_thickness ?? 0.1, (v) => this.updateOutdoor({ wall_thickness: Math.min(0.6, Math.max(0.03, round(v))) }), 0.02, 0.03)}`
+                  : nothing}
+                ${this.renderBalconyEdges(a)}`;
+            })()
+          : nothing}
         ${a.type === "pergola"
           ? html`<label class="fp3d-check fp3d-wide"
               ><input type="checkbox" .checked=${!!a.bracing} ?disabled=${!admin} @change=${(ev: Event) => this.updateOutdoor({ bracing: (ev.target as HTMLInputElement).checked || undefined })} />
@@ -8135,6 +8178,48 @@ export class Fp3dEditor extends LitElement {
           </div>`
         : nothing}
     </section>`;
+  }
+
+  private renderBalconyEdges(a: OutdoorArea) {
+    const admin = this.isAdmin;
+    const n = a.points.length;
+    const modeAt = (i: number): BalconyEdgeGuard | "default" => a.edge_guards?.[i] ?? (a.no_rail?.[i] ? "none" : "default");
+    const setEdge = (i: number, val: string) => {
+      const next = Array.from({ length: n }, (_, k) => {
+        const m = k === i ? val : modeAt(k);
+        return m === "default" ? null : (m as BalconyEdgeGuard);
+      });
+      this.updateOutdoor({ edge_guards: next.some((x) => x !== null) ? next : undefined, no_rail: undefined });
+    };
+    const opts: { v: BalconyEdgeGuard | "default"; k: I18nKey }[] = [
+      { v: "default", k: "balcony_edge_default" },
+      { v: "none", k: "balcony_edge_none" },
+      { v: "wall_full", k: "balcony_edge_wall_full" },
+      { v: "wall_default", k: "balcony_edge_wall_default" },
+      { v: "rail_only", k: "balcony_edge_rail_only" },
+    ];
+    return html`<details class="fp3d-points fp3d-wide">
+      <summary>${this.t("balcony_edges")} (${n})</summary>
+      ${a.points.map((p, i) => {
+        const q = a.points[(i + 1) % n];
+        const len = Math.hypot(q[0] - p[0], q[1] - p[1]).toFixed(2);
+        const cur = modeAt(i);
+        return html`<div
+          class="fp3d-balcony-edge"
+          @pointerenter=${() => {
+            this._edgeHi = i;
+          }}
+          @pointerleave=${() => {
+            if (this._edgeHi === i) this._edgeHi = null;
+          }}
+        >
+          <span class="fp3d-muted">${this.t("gate_edge_n", { n: String(i + 1), len })}</span>
+          <select ?disabled=${!admin} @change=${(ev: Event) => setEdge(i, (ev.target as HTMLSelectElement).value)}>
+            ${opts.map((o) => html`<option value=${o.v} ?selected=${cur === o.v}>${this.t(o.k)}</option>`)}
+          </select>
+        </div>`;
+      })}
+    </details>`;
   }
 
 
@@ -11696,13 +11781,13 @@ export class Fp3dEditor extends LitElement {
     return Math.hypot(local[0] - gx, local[1] - gy) <= 15 ? r : null;
   }
 
-  /** The wall of the selected room whose row in the wall height list is hovered. */
+  /** The wall of the selected room or outdoor area whose row in the list is hovered. */
   private renderEdgeHighlight() {
-    const r = this.room;
+    const pts = this.room?.points ?? this.outdoorArea?.points;
     const i = this._edgeHi;
-    if (!r || i === null || i >= r.points.length) return nothing;
-    const [x1, y1] = this.toScreen(r.points[i]);
-    const [x2, y2] = this.toScreen(r.points[(i + 1) % r.points.length]);
+    if (!pts || i === null || i >= pts.length) return nothing;
+    const [x1, y1] = this.toScreen(pts[i]);
+    const [x2, y2] = this.toScreen(pts[(i + 1) % pts.length]);
     return svg`<line class="fp3d-edge-hi" pointer-events="none" x1=${x1} y1=${y1} x2=${x2} y2=${y2} />`;
   }
 
@@ -20274,6 +20359,21 @@ export class Fp3dEditor extends LitElement {
         gap: 6px;
         align-items: end;
         padding: 4px 0;
+      }
+      .fp3d-balcony-edge {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 4px 0;
+      }
+      .fp3d-balcony-edge .fp3d-muted,
+      .fp3d-balcony-edge .fp3d-check {
+        white-space: nowrap;
+      }
+      .fp3d-balcony-edge select {
+        min-width: 0;
+        flex: 1;
       }
       .fp3d-strip-point {
         display: grid;

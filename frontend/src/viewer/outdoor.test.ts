@@ -234,3 +234,170 @@ test("a fence with a low wall (muretto) draws the wall under the fence and leave
   }
   assert.ok(wallTrisOutside.length > 0);
 });
+
+test("a balcony treats height as total protection height and hides railing when wall_height reaches height", () => {
+  const b1: OutdoorArea = {
+    id: "b1",
+    type: "balcony",
+    points: [[0, 0], [4, 0], [4, 2], [0, 2]],
+    wall: true,
+    wall_height: 0.4,
+    height: 1.0,
+  };
+  const floor1: Floor = { ...newFloor("eg", "Floor", 0), outdoor: [b1] };
+  const buf1 = new GeoBuffer();
+  const lines1 = new LineBuffer();
+  pushOutdoor(buf1, lines1, floor1);
+
+  const ys1: number[] = [];
+  for (let i = 1; i < buf1.p.length; i += 3) ys1.push(buf1.p[i]);
+  // Slab top is -0.2 + 0.02 = -0.18; muretto top is -0.18 + 0.4 = 0.22
+  assert.ok(Math.abs(Math.max(...ys1) - 0.22) < 1e-4);
+  const lineYs1: number[] = [];
+  for (let i = 1; i < lines1.p.length; i += 3) lineYs1.push(lines1.p[i]);
+  // Railing fills the remainder up to total height 1.0: -0.18 + 1.0 = 0.82
+  assert.ok(Math.abs(Math.max(...lineYs1) - 0.82) < 1e-4);
+
+  // Muretto-only balcony: wall_height === total height (0.9)
+  const b2: OutdoorArea = {
+    id: "b2",
+    type: "balcony",
+    points: [[0, 0], [4, 0], [4, 2], [0, 2]],
+    wall: true,
+    wall_height: 0.9,
+    height: 0.9,
+  };
+  const floor2: Floor = { ...newFloor("eg", "Floor", 0), outdoor: [b2] };
+  const buf2 = new GeoBuffer();
+  const lines2 = new LineBuffer();
+  pushOutdoor(buf2, lines2, floor2);
+
+  const ys2: number[] = [];
+  for (let i = 1; i < buf2.p.length; i += 3) ys2.push(buf2.p[i]);
+  const wallTop2 = -0.18 + 0.9;
+  assert.ok(Math.abs(Math.max(...ys2) - wallTop2) < 1e-4);
+  const lineYs2: number[] = [];
+  for (let i = 1; i < lines2.p.length; i += 3) lineYs2.push(lines2.p[i]);
+  // No railing above the muretto top
+  assert.ok(Math.max(...lineYs2) <= wallTop2 + 1e-4);
+});
+
+test("a balcony supports per-edge modes (none, wall_full, wall_default, rail_only) and legacy no_rail", () => {
+  const b: OutdoorArea = {
+    id: "b3",
+    type: "balcony",
+    points: [[0, 0], [4, 0], [4, 2], [0, 2]],
+    wall: true,
+    wall_height: 0.4,
+    height: 1.0,
+    edge_guards: ["none", "wall_full", "wall_default", "rail_only"],
+  };
+  const floor: Floor = { ...newFloor("eg", "Floor", 0), outdoor: [b] };
+  const buf = new GeoBuffer();
+  const lines = new LineBuffer();
+  pushOutdoor(buf, lines, floor);
+
+  const maxWallYOnEdge = (pred: (x: number, z: number) => boolean) => {
+    let maxY = -999;
+    for (let i = 0; i < buf.p.length; i += 9) {
+      const midX = (buf.p[i] + buf.p[i + 3] + buf.p[i + 6]) / 3;
+      const midZ = (buf.p[i + 2] + buf.p[i + 5] + buf.p[i + 8]) / 3;
+      const y = Math.max(buf.p[i + 1], buf.p[i + 4], buf.p[i + 7]);
+      if (pred(midX, midZ) && y > -0.15) maxY = Math.max(maxY, y);
+    }
+    return maxY;
+  };
+  const maxLineYOnEdge = (pred: (x: number, z: number) => boolean) => {
+    let maxY = -999;
+    for (let i = 0; i < lines.p.length; i += 6) {
+      const midX = (lines.p[i] + lines.p[i + 3]) / 2;
+      const midZ = (lines.p[i + 2] + lines.p[i + 5]) / 2;
+      const y = Math.max(lines.p[i + 1], lines.p[i + 4]);
+      if (pred(midX, midZ) && y > -0.15) maxY = Math.max(maxY, y);
+    }
+    return maxY;
+  };
+
+  // Edge 0 (z ~ 0, x in 0.5..3.5): "none" -> no wall, no rail
+  assert.equal(maxWallYOnEdge((x, z) => x > 0.5 && x < 3.5 && Math.abs(z) < 0.2), -999);
+  assert.equal(maxLineYOnEdge((x, z) => x > 0.5 && x < 3.5 && Math.abs(z) < 0.2), -999);
+
+  // Edge 1 (x ~ 4, z in 0.3..1.7): "wall_full" -> muretto up to totalH (-0.18 + 1.0 = 0.82), no rail above
+  assert.ok(Math.abs(maxWallYOnEdge((x, z) => Math.abs(x - 4) < 0.2 && z > 0.3 && z < 1.7) - 0.82) < 1e-4);
+
+  // Edge 2 (z ~ 2, x in 0.5..3.5): "wall_default" -> muretto up to wall_height (-0.18 + 0.4 = 0.22), no rail above
+  assert.ok(Math.abs(maxWallYOnEdge((x, z) => x > 0.5 && x < 3.5 && Math.abs(z - 2) < 0.2) - 0.22) < 1e-4);
+  assert.ok(maxLineYOnEdge((x, z) => x > 0.5 && x < 3.5 && Math.abs(z - 2) < 0.2) <= 0.22 + 1e-4);
+
+  // Edge 3 (x ~ 0, z in 0.3..1.7): "rail_only" -> no wall, railing up to 0.82
+  assert.equal(maxWallYOnEdge((x, z) => Math.abs(x) < 0.2 && z > 0.3 && z < 1.7), -999);
+  assert.ok(Math.abs(maxLineYOnEdge((x, z) => Math.abs(x) < 0.2 && z > 0.3 && z < 1.7) - 0.82) < 1e-4);
+
+  // Legacy no_rail compatibility
+  const legacy: OutdoorArea = { ...b, edge_guards: undefined, no_rail: [true, false, false, false] };
+  const bufL = new GeoBuffer();
+  const linesL = new LineBuffer();
+  pushOutdoor(bufL, linesL, { ...newFloor("eg", "Floor", 0), outdoor: [legacy] });
+  let legacyEdge0Tris = 0;
+  for (let i = 0; i < bufL.p.length; i += 9) {
+    const midX = (bufL.p[i] + bufL.p[i + 3] + bufL.p[i + 6]) / 3;
+    const midZ = (bufL.p[i + 2] + bufL.p[i + 5] + bufL.p[i + 8]) / 3;
+    const y = Math.max(bufL.p[i + 1], bufL.p[i + 4], bufL.p[i + 7]);
+    if (midX > 0.5 && midX < 3.5 && Math.abs(midZ) < 0.2 && y > -0.15) legacyEdge0Tris++;
+  }
+  assert.equal(legacyEdge0Tris, 0);
+});
+
+test("a balcony muretto extends strictly inward with default thickness 0.1 and custom thickness, even on curves", () => {
+  // Rectangular balcony [0..4] x [0..2]: muretto must never protrude outside [0..4] x [0..2]
+  const rect: OutdoorArea = {
+    id: "b_in",
+    type: "balcony",
+    points: [[0, 0], [4, 0], [4, 2], [0, 2]],
+    wall: true,
+    wall_height: 0.5,
+    height: 1.0,
+  };
+  const buf = new GeoBuffer();
+  const lines = new LineBuffer();
+  pushOutdoor(buf, lines, { ...newFloor("eg", "Floor", 0), outdoor: [rect] });
+  for (let i = 0; i < buf.p.length; i += 3) {
+    assert.ok(buf.p[i] >= -1e-4 && buf.p[i] <= 4 + 1e-4, `x out of bounds: ${buf.p[i]}`);
+    assert.ok(buf.p[i + 2] >= -1e-4 && buf.p[i + 2] <= 2 + 1e-4, `z out of bounds: ${buf.p[i + 2]}`);
+  }
+  // Railing sits centered on top of the 0.1 m muretto (at 0.05 inward from edge)
+  const railXs = new Set<number>();
+  for (let i = 0; i < lines.p.length; i += 6) {
+    if (Math.abs(lines.p[i + 1] - 0.82) < 1e-3 && Math.abs(lines.p[i + 4] - 0.82) < 1e-3) {
+      railXs.add(Math.round(lines.p[i] * 1000) / 1000);
+      railXs.add(Math.round(lines.p[i + 3] * 1000) / 1000);
+    }
+  }
+  assert.ok(railXs.has(0.05) && railXs.has(3.95));
+
+  // Curved semi-circular balcony (CW winding to also verify orientation invariance) with custom wall_thickness 0.25
+  const curvePts: Vec2[] = [[0, 0]];
+  for (let k = 0; k <= 12; k++) {
+    const a = (Math.PI * k) / 12;
+    curvePts.push([Math.cos(a) * 3, Math.sin(a) * 3]);
+  }
+  const curved: OutdoorArea = {
+    id: "b_curve",
+    type: "balcony",
+    points: curvePts,
+    wall: true,
+    wall_height: 0.6,
+    wall_thickness: 0.25,
+    height: 0.6,
+  };
+  const bufC = new GeoBuffer();
+  const linesC = new LineBuffer();
+  pushOutdoor(bufC, linesC, { ...newFloor("eg", "Floor", 0), outdoor: [curved] });
+  // Every vertex above the slab must lie within radius <= 3 (no outward spikes/protrusions)
+  for (let i = 0; i < bufC.p.length; i += 3) {
+    if (bufC.p[i + 1] > -0.15) {
+      const r = Math.hypot(bufC.p[i], bufC.p[i + 2]);
+      assert.ok(r <= 3 + 1e-4, `curved muretto protruded outside radius 3: ${r}`);
+    }
+  }
+});
