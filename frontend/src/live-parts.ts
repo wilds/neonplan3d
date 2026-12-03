@@ -18,6 +18,8 @@ export interface PartBind {
   hinge?: "left" | "right" | "top" | "bottom";
   axis?: "x" | "y" | "z";
   amount?: number;
+  /** Hide the live part completely when the linked entity is off/inactive (e.g. a fireplace flame). */
+  hide_off?: boolean;
 }
 
 /** A slot of a pack item: what the editor asks an entity for (names by language, the domains that fit). */
@@ -41,7 +43,7 @@ export function liveGroups<P extends { bind?: PartBind }>(parts: readonly P[]): 
 }
 
 export function liveKey(b: PartBind): string {
-  return `${b.slot}|${b.kind}|${b.hinge ?? ""}|${b.axis ?? ""}|${b.amount ?? ""}`;
+  return `${b.slot}|${b.kind}|${b.hinge ?? ""}|${b.axis ?? ""}|${b.amount ?? ""}|${b.hide_off ? 1 : 0}`;
 }
 
 export function hasLiveParts(item: { parts: readonly { bind?: PartBind }[] } | null | undefined): boolean {
