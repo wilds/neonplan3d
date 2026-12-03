@@ -188,7 +188,7 @@ import { packsVersion as libPacksVersion, type PackItem } from "../packs.ts";
 import type { WallMode } from "../viewer/viewer3d.ts";
 import { furnitureName } from "../furniture-names.ts";
 import { furnitureShown } from "../show-if.ts";
-import { fixedSize, furnitureSize, isElectric, isPackHeater, isPackSensor, isPackType, isRobotVacuum, mountBase, packDisplay, packItem, packItemName, packMotion, packName, packSpinAxis, packType, setPacks, setPlanItems, type FurniturePack } from "../packs.ts";
+import { fixedSize, furnitureSize, isElectric, isPackHeater, isPackSensor, isPackType, isRobotVacuum, mountBase, packDisplay, packItem, packItemName, packMotion, packName, packSpinAxis, packType, packVariantItem, setPacks, setPlanItems, type FurniturePack } from "../packs.ts";
 
 /** Items that can be fixed against moving. */
 type FixKind = "room" | "opening" | "furniture" | "device" | "wall" | "outdoor";
@@ -11858,7 +11858,7 @@ export class Fp3dEditor extends LitElement {
       return svg`${IRRIGATION_SPRINKLER_TYPES.has(f.type) ? this.renderSprinklerWedge(f, sel) : nothing}<g data-furniture=${f.id} class=${`fp3d-furn${sel || member ? " fp3d-furn-sel" : ""}${lit ? " fp3d-furn-lit" : ""}${f.show_if?.entity && !furnitureShown(this.hass, f) ? " fp3d-furn-away" : ""}${(ENERGY_DEVICES as readonly string[]).includes(f.type) ? " fp3d-energy-item" : ""}`}>
         <g transform="translate(${cx} ${cy}) rotate(${f.rotation}) scale(${f.mirror ? -k : k} ${k})">
           <rect class="fp3d-furn-body" x=${-f.w / 2} y=${-f.d / 2} width=${f.w} height=${f.d} />
-          <g class="fp3d-furn-sym">${furnitureSymbol(f.type, f.w, f.d, undefined, f)}</g>
+          <g class="fp3d-furn-sym">${furnitureSymbol(f.type, f.w, f.d, f.variant, f)}</g>
           <line class="fp3d-furn-front" x1=${-f.w / 2} y1=${f.d / 2} x2=${f.w / 2} y2=${f.d / 2} />
         </g>
         ${big ? svg`<text x=${cx} y=${cy + 4}>${furnitureName(this.hass, f.type)}</text>` : nothing}
@@ -13402,7 +13402,8 @@ export class Fp3dEditor extends LitElement {
    */
   private renderFinish(f: Furniture) {
     // a colour the item has keeps its row, so it can be taken back (a lamp's glow no longer offers fronts, #1175)
-    const offered = finishRolesOf(f.type, packItem(f.type) ?? null);
+    const base = packItem(f.type);
+    const offered = finishRolesOf(f.type, base ? packVariantItem(base, f.variant) : null);
     const roles = FINISH_ROLES.filter((r) => offered.includes(r) || finishHex(f, r));
     if (!roles.length) return nothing;
     const admin = this.isAdmin;
@@ -13443,7 +13444,8 @@ export class Fp3dEditor extends LitElement {
    * (a door with its contact, a tank with its level, a status light with its sensor).
    */
   private renderLiveSlots(f: Furniture) {
-    const item = packItem(f.type);
+    const base = packItem(f.type);
+    const item = base ? packVariantItem(base, f.variant) : undefined;
     if (!item || !hasLiveParts(item)) return nothing;
     const lang = this.hass?.language ?? "en";
     const ids = [...new Set(item.parts.flatMap((p) => (p.bind ? [p.bind.slot] : [])))];
@@ -13770,6 +13772,30 @@ export class Fp3dEditor extends LitElement {
             >
           </div>`
         : nothing}
+      ${(() => {
+        const item = packItem(f.type);
+        if (!item?.variants?.length) return nothing;
+        const lang = this.hass?.language ?? "en";
+        const currentVar = f.variant ?? item.variants[0]?.id ?? "";
+        return html`<div class="fp3d-form">
+          <label class="fp3d-field fp3d-wide"
+            >${this.t("furn_variant")}
+            <select
+              ?disabled=${!admin}
+              @change=${(e: Event) => {
+                const val = (e.target as HTMLSelectElement).value || null;
+                const vObj = item.variants?.find((x) => x.id === val);
+                const sizePatch = vObj?.size ? { w: vObj.size[0], d: vObj.size[1], h: vObj.size[2] } : {};
+                this.updateFurniture({ variant: val, ...sizePatch });
+              }}
+            >
+              ${item.variants.map(
+                (v) => html`<option value=${v.id} ?selected=${currentVar === v.id}>${v.name[lang.split("-")[0]] ?? v.name.en ?? Object.values(v.name)[0] ?? v.id}</option>`,
+              )}
+            </select></label
+          >
+        </div>`;
+      })()}
       ${isWeatherStation(f.type) ? this.renderWeatherStationForm(f) : isElectric(f.type) ? this.renderFurnitureLinks(f) : !NO_STATE_TYPES.has(f.type) ? html`<div class="fp3d-form fp3d-links">${this.renderStateLinks(f)}</div>` : nothing} ${GANG_TYPES.has(f.type) ? this.renderGangsForm(f) : nothing} ${TECH_TYPES.has(f.type) ? this.renderTechForm(f) : nothing} ${f.type === "parking" ? this.renderParkingForm(f) : nothing} ${f.type === "neon_sign" ? this.renderSignForm(f) : nothing} ${f.type === "waste_bin" || f.type === "mailbox" ? this.renderHouseholdForm(f) : this.renderHouseholdExtras(f)}
       ${this.renderIrrigationFurnitureFields(f)}
       ${this.renderShowIf(f)}

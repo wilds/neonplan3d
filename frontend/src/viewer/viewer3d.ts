@@ -31,7 +31,7 @@ export { FloorMap, WalkCamera, type WalkState } from "./walk.ts";
 export const funLib = { Group, Mesh, MeshBasicMaterial, CanvasTexture, Color, PlaneGeometry, BufferGeometry: Geometry, Float32BufferAttribute, DoubleSide };
 
 export type { PipeTube };
-import { groundUnder, isCooktopZone, mountBase, packItem, packMotion, packSpinAxis, setPacks, setPlanItems, type FurniturePack } from "../packs.ts";
+import { groundUnder, isCooktopZone, mountBase, packItem, packMotion, packSpinAxis, packVariantItem, setPacks, setPlanItems, type FurniturePack } from "../packs.ts";
 import { withVehicles } from "../parking.ts";
 import { buildRoof, type RoofGeometry, type RoofWindowState } from "./roof.ts";
 import { SunFx } from "./sun-fx.ts";
@@ -6319,7 +6319,8 @@ export class FloorplanViewer {
     const values = new Map<string, number>();
     for (const fv of this.floors) {
       for (const f of fv.floor.furniture) {
-        const item = packItem(f.type);
+        const baseItem = packItem(f.type);
+        const item = baseItem ? packVariantItem(baseItem, f.variant) : undefined;
         if (!item || !hasLiveParts(item)) continue;
         for (const [key, g] of liveGroups(item.parts)) {
           const ent = slotEntity(f.binds, g.bind.slot, item.slots?.length ?? 0, own(f.id), item.slots?.find((sl) => sl.id === g.bind.slot)?.domains);
@@ -6337,13 +6338,14 @@ export class FloorplanViewer {
     const seen = new Set<string>();
     for (const fv of this.floors) {
       for (const f of fv.floor.furniture) {
-        const item = packItem(f.type);
+        const baseItem = packItem(f.type);
+        const item = baseItem ? packVariantItem(baseItem, f.variant) : undefined;
         if (!item || !hasLiveParts(item)) continue;
         const base = mountBase(fv.floor, f);
         for (const key of liveGroups(item.parts).keys()) {
           const id = `${f.id}|${key}`;
           seen.add(id);
-          const sig = [f.x, f.z, f.rotation, f.w, f.d, f.h, f.mirror ? 1 : 0, base, fv.floor.id, this.style.id, this.zoomStyle?.id ?? "", f.finish ? JSON.stringify(f.finish) : ""].join("|");
+          const sig = [f.x, f.z, f.rotation, f.w, f.d, f.h, f.mirror ? 1 : 0, f.variant ?? "", base, fv.floor.id, this.style.id, this.zoomStyle?.id ?? "", f.finish ? JSON.stringify(f.finish) : ""].join("|");
           let live = this.packLive.get(id);
           if (live && live.sig !== sig) {
             live.group.removeFromParent();
@@ -6399,6 +6401,7 @@ export class FloorplanViewer {
     const b = l.bind;
     // no entity linked: the part as the item was drawn before (closed, full, in its own colour)
     if (Number.isNaN(l.value)) {
+      l.mesh.visible = true;
       l.mesh.rotation.set(0, 0, 0);
       l.mesh.position.z = 0;
       l.mesh.scale.y = 1;
@@ -6430,6 +6433,7 @@ export class FloorplanViewer {
         break;
       }
       case "glow":
+        if (b.hide_off) l.mesh.visible = v > 0;
         // its own colour, dim while off and full while on
         l.mat?.color.setHex(l.rest).multiplyScalar(0.22 + 0.78 * Math.max(0, Math.min(1, v)));
         break;

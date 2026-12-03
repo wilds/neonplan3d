@@ -2,7 +2,7 @@
 // The editor places them with translate/rotate/scale; strokes keep their width on screen.
 
 import { nothing, svg, type SVGTemplateResult } from "lit";
-import { packItem, type PackItem } from "../packs.ts";
+import { packItem, packVariantItem, type PackItem } from "../packs.ts";
 import { stairsULayout } from "../model.ts";
 import { stairConfig, stairLayout, treadCentre, type StairConfig } from "../geometry/stairs.ts";
 
@@ -69,7 +69,7 @@ function cornerSeating(w: number, d: number, u: boolean): Part[] {
 }
 
 /** Symbol parts for a furniture type of size w × d (metres). */
-export function furnitureSymbol(type: string, w: number, d: number, _variant?: string | null, item?: { h: number; stair?: Partial<StairConfig> | null }): Part[] | typeof nothing {
+export function furnitureSymbol(type: string, w: number, d: number, variant?: string | null, item?: { h: number; stair?: Partial<StairConfig> | null }): Part[] | typeof nothing {
   if (type === "stairs" && item?.stair) return shapedStairSymbol(item, w, d);
   switch (type) {
     case "sofa":
@@ -287,7 +287,7 @@ export function furnitureSymbol(type: string, w: number, d: number, _variant?: s
     }
     default: {
       const item = packItem(type);
-      return item ? packSymbol(item, w, d) : nothing;
+      return item ? packSymbol(packVariantItem(item, variant), w, d) : nothing;
     }
   }
 }
