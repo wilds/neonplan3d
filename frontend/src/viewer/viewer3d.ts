@@ -301,7 +301,7 @@ export interface ScreenState {
   /** Furniture with a state: glowing faces on top of the item instead of a screen – the whole top, or a half of it. */
   // (see also SoundSource below)
   // "gang": one rocker or socket of a wall switch or socket (`index` of `of`)
-  faces?: { part: "all" | "left" | "right" | "top" | "bottom" | "band" | "cabin" | "lights" | "burners" | "lid" | "beacon" | "gang" | "drum" | "apring" | "sensor_led" | "strata" | "plate"; color: [number, number, number]; level: number; index?: number; of?: number; accent?: boolean; top?: [number, number, number] }[];
+  faces?: { part: "all" | "left" | "right" | "top" | "bottom" | "band" | "cabin" | "lights" | "burners" | "lid" | "beacon" | "gang" | "drum" | "apring" | "sensor_led" | "siren_beacon" | "strata" | "plate"; color: [number, number, number]; level: number; index?: number; of?: number; accent?: boolean; top?: [number, number, number] }[];
 }
 
 /** Position of the sun (from sun.sun): degrees above the horizon and clockwise from north. */
@@ -539,6 +539,8 @@ interface FloorView {
   poolGroup?: Group;
   /** Active irrigation spray water meshes on this floor. */
   irrigationGroup?: Group;
+  /** Flashing red strobe lights on triggered alarm sirens on this floor. */
+  sirenGroup?: Group;
   /** Pictures shown on lit screens, by furniture id. */
   screenPics: Map<string, { url: string; mesh: Mesh; texture: Texture | null }>;
   /** Content signatures: meshes are only rebuilt when these change. */
@@ -649,6 +651,7 @@ export class FloorplanViewer {
   private poolActive = false;
   private irrigationActive = false;
   private soundActive = false;
+  private sirenActive = false;
   private flowTimer: ReturnType<typeof setTimeout> | undefined;
   private persons: PersonPin[] = [];
   private readonly personPins = new Map<string, HTMLDivElement>();
@@ -1357,6 +1360,28 @@ export class FloorplanViewer {
         const r = 0.25 + phase * (0.9 + 1.6 * level);
         c.scale.set(r, r, 1);
         ((c as Mesh).material as MeshBasicMaterial).opacity = (1 - phase) * (0.25 + 0.45 * level);
+      }
+    }
+  }
+
+  /** Flashing red strobe and expanding alert ring on triggered alarm sirens. */
+  private animateSirens(now: number): void {
+    const t = now / 1000;
+    const pulse = 0.5 + 0.5 * Math.sin(t * Math.PI * 3.5);
+    const ringPhase = (t * 1.4) % 1;
+    for (const fv of this.floors) {
+      if (!fv.sirenGroup) continue;
+      for (const c of fv.sirenGroup.children) {
+        const level = (c.userData.level as number) ?? 1;
+        if (c.userData.sirenStrobe) {
+          const s = 0.8 + 0.7 * pulse;
+          c.scale.set(s, s, 1);
+          ((c as Mesh).material as MeshBasicMaterial).opacity = (0.2 + 0.75 * pulse) * level;
+        } else if (c.userData.sirenRing) {
+          const r = 0.16 + ringPhase * 0.55;
+          c.scale.set(r, r, 1);
+          ((c as Mesh).material as MeshBasicMaterial).opacity = (1 - ringPhase) * 0.65 * level;
+        }
       }
     }
   }
@@ -3639,6 +3664,7 @@ export class FloorplanViewer {
     if (this.floorId && !b.floors.some((f) => f.id === this.floorId)) this.floorId = null;
     for (const fv of this.floors) {
       this.buildLamps(fv);
+      fv.sirenGroup = undefined;
       this.buildScreens(fv);
       const prev = previousOpenings.get(fv.floor.id);
       for (const info of fv.geo.openings) fv.openings.set(info.opening.id, prev?.get(info.opening.id) ?? this.openingTargets.get(info.opening.id) ?? CLOSED);
@@ -4722,6 +4748,7 @@ export class FloorplanViewer {
     if (sig === fv.screenSig && fv.screenMesh.geometry.getAttribute("position")) return this.updateScreenPictures(fv, items);
     fv.screenSig = sig;
     const buf = new GeoBuffer();
+    const sirens: { f: Furniture; w: number; d: number; h: number; base: number; color: [number, number, number]; level: number }[] = [];
     for (const item of items) {
       const st = this.screens.get(item.id)!;
       // a switch or socket is drawn where the walls put it (#593), its glow with it
@@ -4863,6 +4890,38 @@ export class FloorplanViewer {
               buf.tri(at(a0, r), at(a0, r * 1.5), at(a1, r * 1.5), col, dark, dark);
               buf.tri(at(a0, r), at(a1, r * 1.5), at(a1, r), col, dark, col);
             }
+            continue;
+          }
+          if (face.part === "siren_beacon") {
+            const aw = Math.abs(w);
+            const col = new Color(...face.color.map((v) => Math.min(1, v * (0.45 + 0.55 * face.level))) as [number, number, number]);
+            const dark = new Color(0, 0, 0);
+            const x0 = -aw * 0.43;
+            const x1 = aw * 0.43;
+            const y0 = base + h * 0.71;
+            const y1 = base + h * 0.95;
+            const zb = d / 2;
+            const zf = d / 2 + 0.017;
+            // front, top, and side faces of the siren beacon lens
+            buf.tri(P(x0, y0, zf), P(x1, y0, zf), P(x1, y1, zf), col);
+            buf.tri(P(x0, y0, zf), P(x1, y1, zf), P(x0, y1, zf), col);
+            buf.tri(P(x0, y1, zb), P(x1, y1, zb), P(x1, y1, zf), col);
+            buf.tri(P(x0, y1, zb), P(x1, y1, zf), P(x0, y1, zf), col);
+            buf.tri(P(x0, y0, zb), P(x0, y0, zf), P(x0, y1, zf), col);
+            buf.tri(P(x0, y0, zb), P(x0, y1, zf), P(x0, y1, zb), col);
+            buf.tri(P(x1, y0, zf), P(x1, y0, zb), P(x1, y1, zb), col);
+            buf.tri(P(x1, y0, zf), P(x1, y1, zb), P(x1, y1, zf), col);
+            // soft halo around the beacon
+            const g = 0.14;
+            const halo = col.clone().multiplyScalar(0.55);
+            const inner = [P(x0, y0, zf), P(x1, y0, zf), P(x1, y1, zf), P(x0, y1, zf)];
+            const outer = [P(x0 - g, y0 - g, zf + 0.006), P(x1 + g, y0 - g, zf + 0.006), P(x1 + g, y1 + g, zf + 0.006), P(x0 - g, y1 + g, zf + 0.006)];
+            for (let i = 0; i < 4; i++) {
+              const j = (i + 1) % 4;
+              buf.tri(inner[i], outer[i], outer[j], halo, dark, dark);
+              buf.tri(inner[i], outer[j], inner[j], halo, dark, halo);
+            }
+            sirens.push({ f, w: aw, d, h, base, color: face.color, level: face.level });
             continue;
           }
           if (face.part === "sensor_led") {
@@ -5031,7 +5090,56 @@ export class FloorplanViewer {
     fv.screenMesh.geometry.dispose();
     fv.screenMesh.geometry = buf.geometry();
     fv.screenMesh.visible = buf.count > 0;
+    this.updateSirenBeacons(fv, sirens);
     this.updateScreenPictures(fv, items);
+  }
+
+  private updateSirenBeacons(fv: FloorView, sirens: { f: Furniture; w: number; d: number; h: number; base: number; color: [number, number, number]; level: number }[]): void {
+    if (fv.sirenGroup) {
+      for (const c of [...fv.sirenGroup.children]) {
+        fv.sirenGroup.remove(c);
+        (c as Mesh).geometry?.dispose();
+        ((c as Mesh).material as Material | undefined)?.dispose?.();
+      }
+    }
+    if (sirens.length) {
+      const g = (fv.sirenGroup ??= (() => {
+        const grp = new Group();
+        grp.renderOrder = 7;
+        fv.group.add(grp);
+        return grp;
+      })());
+      for (const s of sirens) {
+        const a = s.f.rotation * DEG;
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        const lz = s.d / 2 + 0.022;
+        const px = s.f.x - lz * sn;
+        const pz = s.f.z + lz * c;
+        const py = s.base + s.h * 0.83;
+        const col = new Color(...s.color).getHex();
+        const strobe = new Mesh(
+          new CircleGeometry(Math.max(s.w, s.h) * 0.75, 24),
+          new MeshBasicMaterial({ color: col, transparent: true, opacity: 0.85, blending: AdditiveBlending, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
+        );
+        strobe.position.set(px, py, pz);
+        strobe.rotation.y = -a;
+        strobe.userData = { sirenStrobe: true, level: s.level };
+        strobe.frustumCulled = false;
+        g.add(strobe);
+
+        const ring = new Mesh(
+          new RingGeometry(0.75, 1, 32),
+          new MeshBasicMaterial({ color: col, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, side: DoubleSide, forceSinglePass: true }),
+        );
+        ring.position.set(px, py, pz);
+        ring.rotation.y = -a;
+        ring.userData = { sirenRing: true, level: s.level };
+        ring.frustumCulled = false;
+        g.add(ring);
+      }
+    }
+    this.sirenActive = this.floors.some((fl) => (fl.sirenGroup?.children.length ?? 0) > 0);
   }
 
   /** App icons or cover art on the screens, fitted into the screen with their own aspect ratio. */
@@ -6777,6 +6885,7 @@ export class FloorplanViewer {
     if (roofMoving) busy.push("roof");
     if (this.flowActive) busy.push("flow");
     if (this.soundActive) busy.push("sound");
+    if (this.sirenActive) busy.push("siren");
     if (this.poolActive) busy.push("pool");
     if (this.irrigationActive) busy.push("irrigation");
     if (this.solarActive) busy.push("solar");
@@ -6790,6 +6899,7 @@ export class FloorplanViewer {
     this.lastFrame = moving ? now : 0;
     this.flowTime.value = this.flowSeconds();
     if (this.soundActive) this.animateSound(now);
+    if (this.sirenActive) this.animateSirens(now);
     if (this.irrigationActive) {
       for (const fv of this.floors) {
         if (!fv.irrigationGroup) continue;
@@ -6820,7 +6930,7 @@ export class FloorplanViewer {
     this.watchSlow(now, cameraMoving || this.controls.busy);
     if (moving) this.invalidate();
     // tablet level: something new began to move (music, a robot, the energy flow …) – it shows for a while
-    const decorNow = this.flowActive || this.solarActive || this.soundActive || this.poolActive || robotsMoving || fansTurning || this.effectFloors.size > 0;
+    const decorNow = this.flowActive || this.solarActive || this.soundActive || this.sirenActive || this.poolActive || robotsMoving || fansTurning || this.effectFloors.size > 0;
     if (decorNow && !this.decorWas) this.lastWake = now;
     this.decorWas = decorNow;
     // colour effects: a few steps per second are enough and keep the tablet idle in between; while the view turns
@@ -6862,7 +6972,7 @@ export class FloorplanViewer {
         this.invalidate();
       }, 33);
     }
-    const flowing = this.flowActive || this.solarActive || this.soundActive || this.poolActive || this.irrigationActive;
+    const flowing = this.flowActive || this.solarActive || this.soundActive || this.sirenActive || this.poolActive || this.irrigationActive;
     if (this.lowQuality) {
       // tablet level: every decorative animation shares one frame about 5 times a second (12 while fan blades turn,
       // fewer would make them seem to stand or turn back) and rests 30 s after the last touch

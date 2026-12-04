@@ -712,7 +712,8 @@ function sensorContact(b: Builder, w: number, d: number, h: number): void {
 /** Security alarm siren: wall mounted outdoor/indoor siren with beacon lens and acoustic grille. */
 function alarmSiren(b: Builder, w: number, d: number, h: number): void {
   b.pad(-w / 2, w / 2, 0, h, -d / 2, d / 2, C.white, C.whiteTop, 0.02, EDGE_FURN);
-  b.pad(-w * 0.42, w * 0.42, h * 0.72, h * 0.94, d / 2, d / 2 + 0.015, 0xd32f2f, 0xff5252, 0.01);
+  // Dark crimson lens at rest; lights up bright glowing red via siren_beacon when alarm triggers
+  b.pad(-w * 0.42, w * 0.42, h * 0.72, h * 0.94, d / 2, d / 2 + 0.015, 0x5c1414, 0x7a1c1c, 0.01);
   for (let i = 0; i < 4; i++) {
     const y = h * (0.2 + i * 0.1);
     b.box(-w * 0.35, w * 0.35, y, y + 0.01, d / 2, d / 2 + 0.004, C.dark);

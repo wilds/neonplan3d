@@ -206,7 +206,8 @@ function copyFonts() {
 // editor 1272 KB on 2026-12-03: balcony parapet wall (muretto), combined min height and per-edge railing/wall toggle
 // 3D 980 KB, editor 1268 KB on 2026-12-02: stair flight lengths, extended starting steps, sloped underside build, stair finishes and upper-floor stair visibility
 // 3D 975 KB, editor 1250 KB on 2026-12-02: shaped stairs (straight, quarter/half winders, L/U landings, spiral) with 3D rails, 2D symbols, headroom openings and editor form
-const BUDGET = { "neonplan3d.js": 870 * 1024, "neonplan3d-fun.js": 40 * 1024, "neonplan3d-voice.js": 60 * 1024, "neonplan3d-locate.js": 175 * 1024, "neonplan3d-osm.js": 20 * 1024, "neonplan3d-timetravel.js": 120 * 1024, "neonplan3d-3d.js": 980 * 1024, "neonplan3d-editor.js": 1272 * 1024, "neonplan3d-card-editor.js": 340 * 1024 };
+// main 880 KB, 3D 995 KB on 2026-12-03: alarm control panel, security sensors, and live flashing alarmSiren beacon
+const BUDGET = { "neonplan3d.js": 880 * 1024, "neonplan3d-fun.js": 40 * 1024, "neonplan3d-voice.js": 60 * 1024, "neonplan3d-locate.js": 175 * 1024, "neonplan3d-osm.js": 20 * 1024, "neonplan3d-timetravel.js": 120 * 1024, "neonplan3d-3d.js": 995 * 1024, "neonplan3d-editor.js": 1272 * 1024, "neonplan3d-card-editor.js": 340 * 1024 };
 
 copyFonts();
 if (watch) {

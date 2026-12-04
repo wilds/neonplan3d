@@ -3849,9 +3849,11 @@ export class Fp3dView3d extends LitElement {
     };
     if (f.type === "siren") {
       const alarmId = this.building?.settings.alarm?.entity ?? Object.keys(hass.states).find((id) => id.startsWith("alarm_control_panel."));
-      const isTriggered = alarmId ? hass.states[alarmId]?.state === "triggered" : false;
+      const alarmState = alarmId ? hass.states[alarmId]?.state : undefined;
+      const sirenOn = st ? isActive(st) : false;
+      const isTriggered = alarmState === "triggered" || sirenOn || (alarmState !== "pending" && this.activeAlarmTriggers().length > 0);
       if (isTriggered) {
-        screens.set(f.id, { color: [1, 0, 0], level: 1, faces: [{ part: "sensor_led", color: [1, 0, 0], level: 1 }] });
+        screens.set(f.id, { color: [1, 0.08, 0.08], level: 1, faces: [{ part: "siren_beacon", color: [1, 0.08, 0.08], level: 1 }] });
       }
       return null;
     }
