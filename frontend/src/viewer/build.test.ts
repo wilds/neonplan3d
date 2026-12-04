@@ -4,7 +4,7 @@ import type { BufferGeometry } from "three";
 import type { Floor, Furniture, Opening, Room, Vec2 } from "../model.ts";
 import { newFloor, pointInPolygon, stairsULayout } from "../model.ts";
 import { generateWalls } from "../geometry/walls.ts";
-import { buildBelowStairs, buildFloorGeometry, clipAlong, facingGroups, packStairHole, stairHoles, stairHoleParts, wallHeight } from "./build.ts";
+import { buildBelowStairs, buildFloorGeometry, clipAlong, facingGroups, packStairHole, stairHoles, stairHoleParts, sideColours, wallColors, wallHeight } from "./build.ts";
 import { setNaturalPalette } from "./palette.ts";
 import { setPlanItems, type PackItem } from "../packs.ts";
 
@@ -411,6 +411,73 @@ test("a free wall's own colour shows on both its sides in the homely styles, in 
   } finally {
     setNaturalPalette(false);
   }
+});
+
+test("a wall drawn on its own colours each of its sides on its own, seen from end 1 to end 2 (#1214)", () => {
+  // 0.1 m thick, from (4, 0.5) to (4, 2.5): the face at x = 4.05 lies on the left hand walking 1 -> 2, the one at
+  // x = 3.95 on the right (the plan runs the z axis downwards, so the direction turns left towards +x)
+  const faces = (color: string | null, color_out: string | null) => {
+    const walls = [{ id: "sides", a: [4, 0.5] as Vec2, b: [4, 2.5] as Vec2, thickness: 0.1, height: 1.2, color, color_out }];
+    const g = buildFloorGeometry({ ...floorWith([rect("a", 0, 0, 8, 3)]), walls }, EXT, INT).walls;
+    const pos = g.getAttribute("position");
+    const col = g.getAttribute("color");
+    const out = { left: 0, right: 0 };
+    for (let i = 0; i < pos.count; i += 3) {
+      const m = [0, 1, 2].reduce((s, k) => [s[0] + pos.getX(i + k) / 3, s[1] + pos.getY(i + k) / 3, s[2] + pos.getZ(i + k) / 3], [0, 0, 0]);
+      if (m[1] < 0.1 || m[2] < 0.55 || m[2] > 2.45 || Math.abs(m[0] - 4) > 0.06) continue;
+      const red = col.getX(i) > 0.25 && col.getZ(i) < 0.1;
+      const blue = col.getZ(i) > 0.25 && col.getX(i) < 0.1;
+      if (red && m[0] > 4.02) out.left++;
+      if (blue && m[0] < 3.98) out.right++;
+    }
+    return out;
+  };
+  setNaturalPalette(true);
+  try {
+    const withOut = faces("#ff0000", "#0000ff");
+    assert.ok(withOut.left >= 2 && withOut.right >= 2, JSON.stringify(withOut));
+    // without its own colour for the other side, both sides take the colour it has (#1101)
+    const both = faces("#ff0000", null);
+    assert.ok(both.left >= 2 && both.right === 0, JSON.stringify(both));
+    assert.deepEqual(faces(null, null), { left: 0, right: 0 });
+  } finally {
+    setNaturalPalette(false);
+  }
+});
+
+test("a room colours the outside of its walls: only the faces which look outside, never the neighbour's side (#1214)", () => {
+  setNaturalPalette(true, { facade: 0x808080 });
+  try {
+    const room = { ...rect("a", 0, 0, 8, 3), wall_colors: ["#ff0000", null, null, null], wall_colors_out: [null, null, "#00ff00", null] };
+    const side = wallColors(floorWith([room]))!;
+    // the face turned into the room keeps the room's own colour for that edge
+    assert.equal(side([0, 0], [8, 0], 0, 1), 0xff0000);
+    // the face turned away from it takes the colour the room chose for it
+    assert.equal(side([8, 3], [0, 3], 0, 1), 0x00ff00);
+    // an edge with neither: the facade colour outside, the wall's own colour inside
+    assert.equal(side([8, 0], [8, 3], 1, 0), 0x808080);
+    assert.equal(side([8, 3], [8, 0], -1, 0), null);
+    // between two rooms: the side facing into the neighbour never takes what a chose for its outer face
+    const a = { ...rect("a", 0, 0, 8, 3), wall_colors_out: [null, "#0000ff", null, null] };
+    const b = rect("b", 8, 0, 16, 3);
+    assert.equal(wallColors(floorWith([a, b]))!([8, 0], [8, 3], 1, 0), null);
+    // ... but what b itself chose for its own side shows there
+    const own = { ...b, wall_colors: [null, null, null, "#ffff00"] };
+    assert.equal(wallColors(floorWith([a, own]))!([8, 0], [8, 3], 1, 0), 0xffff00);
+    // and the side a stands in stays a's own (unset here)
+    assert.equal(wallColors(floorWith([a, own]))!([8, 3], [8, 0], -1, 0), null);
+  } finally {
+    setNaturalPalette(false);
+  }
+});
+
+test("a wall drawn on its own: the left face and the right face, seen from its end 1 to its end 2 (#1214)", () => {
+  const pick = sideColours([1, 0], 0x111111, 0x222222);
+  assert.equal(pick([0, 0], [1, 0], 0, -1), 0x111111); // facing up in the plan: the left hand walking 1 -> 2
+  assert.equal(pick([0, 0], [1, 0], 0, 1), 0x222222);
+  const turned = sideColours([0, 1], 0x111111, 0x222222);
+  assert.equal(turned([0, 0], [0, 1], 1, 0), 0x111111);
+  assert.equal(turned([0, 0], [0, 1], -1, 0), 0x222222);
 });
 
 test("a passage the whole length of a free wall leaves nothing standing at its ends (#1158)", () => {

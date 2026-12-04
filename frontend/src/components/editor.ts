@@ -3200,11 +3200,17 @@ export class Fp3dEditor extends LitElement {
     const H = this.floor?.height ?? 2.5;
     const slope = w.slope ?? null;
     const setSlope = (s: [number, number] | null) => this.updateFreeWall({ slope: s ? [Math.round(Math.max(0.05, s[0]) * 1000) / 1000, Math.round(Math.max(0.05, s[1]) * 1000) / 1000] : null });
-    // its own colour on both sides (#1101): the homely styles show it, like a room's wall colours
+    // its own colour on both sides (#1101): the homely styles show it, like a room's wall colours.
+    // With a colour of its own for the other side, `color` paints the left one, seen from end 1 to end 2 (#1214)
     const setColour = (hex: string | null) => {
       this.updateFreeWall({ color: hex });
       if (hex) this.showWallColours();
     };
+    const setOut = (hex: string | null) => {
+      this.updateFreeWall({ color_out: hex });
+      if (hex) this.showWallColours();
+    };
+    const de = (this.hass?.language ?? "en").startsWith("de");
     return html`<section>
       <div class="fp3d-h3row"><h3>${this.t("free_wall")}</h3>${this.fixButton("wall", w.id)}</div>
       <div class="fp3d-form">
@@ -3223,9 +3229,17 @@ export class Fp3dEditor extends LitElement {
       </div>
       <div class="fp3d-wall-all">
         <span>🎨 ${this.t("color")}</span>
-        <input type="color" title=${this.t("color")} ?disabled=${!admin} .value=${w.color ?? "#f0ede8"} @change=${(e: Event) => setColour((e.target as HTMLInputElement).value)} />
+        <input type="color" title=${this.t("free_wall_color_left")} ?disabled=${!admin} .value=${w.color ?? "#f0ede8"} @change=${(e: Event) => setColour((e.target as HTMLInputElement).value)} />
         ${admin && w.color ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => setColour(null)}>↺</button>` : nothing}
       </div>
+      ${swatchRow(WALL_SWATCHES, de, admin, (hex) => setColour(hex))}
+      <div class="fp3d-wall-all fp3d-wall-all-out">
+        <span>🎨 ${this.t("free_wall_color_right")}</span>
+        <input type="color" title=${this.t("free_wall_color_right")} ?disabled=${!admin} .value=${w.color_out ?? "#c9c4bb"} @change=${(e: Event) => setOut((e.target as HTMLInputElement).value)} />
+        ${admin && w.color_out ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => setOut(null)}>↺</button>` : nothing}
+      </div>
+      ${swatchRow(WALL_SWATCHES, de, admin, (hex) => setOut(hex))}
+      <p class="fp3d-sub">${this.t("free_wall_sides_hint")}</p>
       ${admin
         ? html`<div class="fp3d-actions">
             <button class="fp3d-btn fp3d-danger" @click=${() => this.deleteFreeWall()}>${this.t("delete")}</button>
@@ -7718,6 +7732,18 @@ export class Fp3dEditor extends LitElement {
       this.updateRoom({ wall_colors: list.some(Boolean) ? list : null });
       if (hex) this.showWallColours();
     };
+    // the same for the outside of these walls: only where they look outside the house, never the neighbour's side (#1214)
+    const setAllOut = (hex: string | null) => {
+      this.updateRoom({ wall_color_out: hex, wall_colors_out: null });
+      if (hex) this.showWallColours();
+    };
+    const setOut = (i: number, hex: string | null) => {
+      const list = room.wall_colors_out ? [...room.wall_colors_out] : room.points.map(() => null as string | null);
+      while (list.length < room.points.length) list.push(null);
+      list[i] = hex;
+      this.updateRoom({ wall_colors_out: list.some(Boolean) ? list : null });
+      if (hex) this.showWallColours();
+    };
     return html`<div class="fp3d-edge-box">
       <h4>${this.t("wall_settings")}</h4>
       <div class="fp3d-wall-all">
@@ -7729,6 +7755,15 @@ export class Fp3dEditor extends LitElement {
         ${WALL_SWATCHES.map(([de, en, hex]) => html`<button class="fp3d-swatch" title=${(this.hass?.language ?? "en").startsWith("de") ? de : en} style="background:${hex}" ?disabled=${!this.isAdmin} @click=${() => setAllColours(hex)}></button>`)}
       </div>
       <p class="fp3d-sub">${this.t("wall_colors_hint")}</p>
+      <div class="fp3d-wall-all fp3d-wall-all-out">
+        <span>🎨 ${this.t("wall_colors_all_out")}</span>
+        <input type="color" title=${this.t("wall_colors_all_out")} ?disabled=${!this.isAdmin} .value=${room.wall_color_out ?? "#e9e5de"} @change=${(e: Event) => setAllOut((e.target as HTMLInputElement).value)} />
+        ${this.isAdmin && room.wall_color_out ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => setAllOut(null)}>↺</button>` : nothing}
+      </div>
+      <div class="fp3d-swatches">
+        ${WALL_SWATCHES.map(([de, en, hex]) => html`<button class="fp3d-swatch" title=${(this.hass?.language ?? "en").startsWith("de") ? de : en} style="background:${hex}" ?disabled=${!this.isAdmin} @click=${() => setAllOut(hex)}></button>`)}
+      </div>
+      <p class="fp3d-sub">${this.t("wall_colors_out_hint")}</p>
       ${room.points.flatMap((a, i) => {
         const b = room.points[(i + 1) % n];
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -7780,6 +7815,16 @@ export class Fp3dEditor extends LitElement {
                     .value=${room.wall_colors?.[i] ?? room.wall_color ?? "#f0ede8"}
                     @change=${(e: Event) => setColour(i, (e.target as HTMLInputElement).value)}
                   />${this.isAdmin && room.wall_colors?.[i] ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => setColour(i, null)}>↺</button>` : nothing}</span
+                >
+                <span class="fp3d-wall-colour fp3d-wall-colour-out${room.wall_colors_out?.[i] ? " fp3d-wall-colour-own" : ""}"
+                  ><input
+                    type="color"
+                    title=${this.t("wall_color_out_n", { n: i + 1 })}
+                    aria-label=${this.t("wall_color_out_n", { n: i + 1 })}
+                    ?disabled=${!this.isAdmin}
+                    .value=${room.wall_colors_out?.[i] ?? room.wall_color_out ?? "#e9e5de"}
+                    @change=${(e: Event) => setOut(i, (e.target as HTMLInputElement).value)}
+                  />${this.isAdmin && room.wall_colors_out?.[i] ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => setOut(i, null)}>↺</button>` : nothing}</span
                 >`
               : nothing}
             ${(part === undefined || part === 0) && h !== 0
@@ -8165,6 +8210,7 @@ export class Fp3dEditor extends LitElement {
           ><input type="checkbox" .checked=${!!a.cut} ?disabled=${!admin} @change=${(ev: Event) => this.updateOutdoor({ cut: (ev.target as HTMLInputElement).checked || undefined })} />
           ${this.t("outdoor_cut")}</label
         >
+        ${this.renderOutdoorColours(a)}
       </div>
       ${a.slope ? html`<p class="fp3d-sub">${this.t("outdoor_slope_hint")}</p>` : nothing}
       <p class="fp3d-sub">${this.t("outdoor_hint")}</p>
@@ -8178,6 +8224,28 @@ export class Fp3dEditor extends LitElement {
           </div>`
         : nothing}
     </section>`;
+  }
+
+  /** The colours of an outdoor area: the surface it shows, the low wall on it, its railing (#1214). */
+  private renderOutdoorColours(a: OutdoorArea) {
+    const rows: [I18nKey, "color" | "wall_color" | "rail_color", string][] = [["outdoor_color", "color", a.type === "balcony" || a.type === "terrace" ? "#cfc8bc" : "#86b26f"]];
+    if (a.type === "balcony" || a.type === "fence") rows.push(["outdoor_color_wall", "wall_color", "#d8d3cb"]);
+    if (a.type === "balcony" || a.type === "fence") rows.push(["outdoor_color_rail", "rail_color", "#9aa3ad"]);
+    const admin = this.isAdmin;
+    const de = (this.hass?.language ?? "en").startsWith("de");
+    const set = (key: "color" | "wall_color" | "rail_color", hex: string | null) => {
+      const patch: Partial<OutdoorArea> = {};
+      patch[key] = hex;
+      this.updateOutdoor(patch);
+    };
+    return html`<div class="fp3d-colour-rows" title=${this.t("outdoor_color_hint")}>
+      ${rows.map(([label, key, def]) => {
+        const own = a[key] ?? null;
+        return html`<span
+          >🎨 ${this.t(label)}<input type="color" title=${this.t(label)} aria-label=${this.t(label)} ?disabled=${!admin} .value=${own ?? def} @change=${(e: Event) => set(key, (e.target as HTMLInputElement).value)} />${admin && own ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => set(key, null)}>↺</button>` : nothing}${colourDots(key === "color" ? AREA_SWATCHES : RAIL_SWATCHES, de, admin, (hex) => set(key, hex))}</span
+        >`;
+      })}
+    </div>`;
   }
 
   private renderBalconyEdges(a: OutdoorArea) {
@@ -12902,6 +12970,45 @@ export class Fp3dEditor extends LitElement {
     return locateOpening(walls.walls, o, host)?.wall.exterior ?? false;
   }
 
+  /**
+   * The colours an opening paints itself instead of the style's: a window's frame, sashes, board, blind and glass,
+   * a door's leaf and frame (#1214). Without a choice each part keeps the colour of the style.
+   */
+  private renderOpeningColours(o: Opening) {
+    type ColourKey = "frame_color" | "sash_color" | "sill_color" | "blind_color" | "glass_color" | "door_color" | "door_frame_color";
+    const rows: [I18nKey, ColourKey, string][] =
+      o.type === "window"
+        ? [
+            ["opening_color_frame", "frame_color", "#f0ede8"],
+            ["opening_color_sash", "sash_color", "#e6e2da"],
+            ["opening_color_sill", "sill_color", "#d9d2c6"],
+            ["opening_color_blind", "blind_color", "#c9c6c0"],
+            ["opening_color_glass", "glass_color", "#cfe6f2"],
+          ]
+        : o.type === "door" || o.type === "garage"
+          ? [
+              ["opening_color_door", "door_color", "#f2efe9"],
+              ["opening_color_door_frame", "door_frame_color", "#f0ede8"],
+            ]
+          : [];
+    if (!rows.length) return nothing;
+    const admin = this.isAdmin;
+    const de = (this.hass?.language ?? "en").startsWith("de");
+    const set = (key: ColourKey, hex: string | null) => {
+      const patch: Partial<Opening> = {};
+      patch[key] = hex;
+      this.updateOpening(patch);
+    };
+    return html`<div class="fp3d-colour-rows" title=${this.t("opening_color_hint")}>
+      ${rows.map(([label, key, def]) => {
+        const own = (o[key] as string | null | undefined) ?? null;
+        return html`<span
+          >🎨 ${this.t(label)}<input type="color" title=${this.t(label)} aria-label=${this.t(label)} ?disabled=${!admin} .value=${own ?? def} @change=${(e: Event) => set(key, (e.target as HTMLInputElement).value)} />${admin && own ? html`<button class="fp3d-btn" title=${this.t("color_reset")} @click=${() => set(key, null)}>↺</button>` : nothing}${colourDots(PART_SWATCHES, de, admin, (hex) => set(key, hex))}</span
+        >`;
+      })}
+    </div>`;
+  }
+
   /** The look of a door or window: automatic (by wall), or one of the built-in styles. */
   /** Front doors with sidelights: which side the single one sits on, and the widths (empty = automatic). */
   private renderSidelightFields(o: Opening) {
@@ -13086,6 +13193,7 @@ export class Fp3dEditor extends LitElement {
               </select></label
             >`
           : nothing}
+        ${this.renderOpeningColours(o)}
         ${this.renderSidelightFields(o)}
         <label class="fp3d-field fp3d-wide" title=${this.t("opening_mark_hint")}
           >${this.t("opening_mark")}
@@ -17404,6 +17512,32 @@ export class Fp3dEditor extends LitElement {
       .fp3d-wall-colour-own input[type="color"] {
         border-color: var(--fp3d-accent);
       }
+      /* the side of a wall turned away from the room, and a free wall's other side: a dashed frame (#1214) */
+      .fp3d-wall-colour-out input[type="color"],
+      .fp3d-wall-all-out input[type="color"] {
+        border-style: dashed;
+      }
+      .fp3d-colour-rows {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+        margin: 4px 0;
+      }
+      .fp3d-colour-rows span {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 12px;
+      }
+      .fp3d-colour-rows input[type="color"] {
+        width: 34px;
+        height: 26px;
+        padding: 0;
+        border: 1px solid var(--fp3d-line);
+        border-radius: 7px;
+        background: none;
+        cursor: pointer;
+      }
       .fp3d-swatches {
         display: flex;
         flex-wrap: wrap;
@@ -17415,6 +17549,24 @@ export class Fp3dEditor extends LitElement {
         height: 22px;
         border-radius: 6px;
         border: 1px solid var(--fp3d-line);
+        cursor: pointer;
+      }
+      /* quick-pick dots under an inline colour picker (#1214): the picker on top, the dots below */
+      .fp3d-colour-rows > span {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+      .fp3d-colour-dots {
+        display: inline-flex;
+        gap: 3px;
+        margin-top: 2px;
+      }
+      .fp3d-dot {
+        width: 16px;
+        height: 16px;
+        padding: 0;
+        border: 1px solid var(--fp3d-line);
+        border-radius: 50%;
         cursor: pointer;
       }
       .fp3d-stair-shapes {
@@ -20538,6 +20690,46 @@ const WALL_SWATCHES: [string, string, string][] = [
   ["Rauchblau", "Smoke blue", "#8fa3b8"],
   ["Anthrazit", "Anthracite", "#4a4e55"],
 ];
+
+/** Quick colours for the parts of a window or a door (#1214). */
+const PART_SWATCHES: [string, string, string][] = [
+  ["Weiß", "White", "#f0ede8"],
+  ["Sand", "Sand", "#e3d6bf"],
+  ["Eiche", "Oak", "#b08a64"],
+  ["Nussbaum", "Walnut", "#6b4a35"],
+  ["Anthrazit", "Anthracite", "#4a4e55"],
+  ["Anthrazit dunkel", "Dark anthracite", "#26292f"],
+];
+
+/** Quick colours for the ground of a terrace, a balcony or a path (#1214). */
+const AREA_SWATCHES: [string, string, string][] = [
+  ["Hell", "Light", "#d8d3cb"],
+  ["Sand", "Sand", "#cfc8bc"],
+  ["Holz", "Wood", "#a9784f"],
+  ["Kies", "Gravel", "#b9b2a6"],
+  ["Rasen", "Lawn", "#86b26f"],
+  ["Schiefer", "Slate", "#4a4e55"],
+];
+
+/** Quick colours for a railing, a low wall or a fence (#1214). */
+const RAIL_SWATCHES: [string, string, string][] = [
+  ["Weiß", "White", "#f0ede8"],
+  ["Hellgrau", "Light grey", "#c9c4bb"],
+  ["Grau", "Grey", "#9aa3ad"],
+  ["Anthrazit", "Anthracite", "#4a4e55"],
+  ["Holz", "Wood", "#b08a64"],
+  ["Grün", "Green", "#4d7d44"],
+];
+
+/** A row of quick-pick swatches under a colour picker (#1214). */
+function swatchRow(list: readonly [string, string, string][], de: boolean, admin: boolean, onPick: (hex: string) => void) {
+  return html`<div class="fp3d-swatches">${list.map(([d, e, hex]) => html`<button class="fp3d-swatch" title=${de ? d : e} style="background:${hex}" ?disabled=${!admin} @click=${() => onPick(hex)}></button>`)}</div>`;
+}
+
+/** Small quick-pick dots under an inline colour picker (#1214). */
+function colourDots(list: readonly [string, string, string][], de: boolean, admin: boolean, onPick: (hex: string) => void) {
+  return html`<span class="fp3d-colour-dots">${list.map(([d, e, hex]) => html`<button class="fp3d-dot" title=${de ? d : e} style="background:${hex}" ?disabled=${!admin} @click=${() => onPick(hex)}></button>`)}</span>`;
+}
 
 /** The classic looks as a palette, the start of an own style made from one of them. */
 const CLASSIC_PALETTE: Record<"neon" | "blueprint" | "day", NonNullable<StyleDef["palette"]>> = {
