@@ -176,17 +176,17 @@ function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
  * Wall colours in the natural palette: a wall side facing into a room takes that room's colour for the nearest of its
  * edges (each side of a wall belongs to its own room), a side facing out takes the facade colour. Undefined while
  * the neon palette is on or nothing is coloured: then every side keeps the wall colour.
+ * A room may also colour the outer face of its walls (#1214): that reaches the sides which face outside the house,
+ * never the side of a wall the next room stands in - there the next room is asked for its own colour.
  */
 export function wallColors(floor: Floor): ((a: Vec2, b: Vec2, nx: number, nz: number) => number | null) | undefined {
   if (!naturalPalette()) return undefined;
   const facade = facadeColor();
   const rooms = floor.rooms.filter((r) => r.points.length >= 3);
-  if (facade === null && !rooms.some((r) => r.wall_color || r.wall_colors?.some(Boolean)) && !floor.walls?.some((w) => w.color)) return undefined;
-  return (a, b, nx, nz) => {
-    // a probe 5 cm in front of the side tells which room it faces
-    const p: Vec2 = [(a[0] + b[0]) / 2 + nx * 0.05, (a[1] + b[1]) / 2 + nz * 0.05];
-    const room = rooms.find((r) => pointInPolygon(p, r.points));
-    if (!room) return facade;
+  const painted = (r: Room): boolean => !!(r.wall_color || r.wall_color_out || r.wall_colors?.some(Boolean) || r.wall_colors_out?.some(Boolean));
+  if (facade === null && !rooms.some(painted) && !floor.walls?.some((w) => w.color || w.color_out)) return undefined;
+  // the room's edge a point stands at
+  const edgeAt = (room: Room, p: Vec2): number => {
     let best = 0;
     let dist = Infinity;
     room.points.forEach((q, i) => {
@@ -196,8 +196,40 @@ export function wallColors(floor: Floor): ((a: Vec2, b: Vec2, nx: number, nz: nu
         best = i;
       }
     });
-    return hexColor(room.wall_colors?.[best]) ?? hexColor(room.wall_color);
+    return best;
   };
+  /** The room's colour for one of its edges: the side turned into the room, or the one turned away from it. */
+  const colourOf = (room: Room, edge: number, outer: boolean): number | null =>
+    outer ? hexColor(room.wall_colors_out?.[edge]) ?? hexColor(room.wall_color_out) : hexColor(room.wall_colors?.[edge]) ?? hexColor(room.wall_color);
+  return (a, b, nx, nz) => {
+    // a probe in front of the side tells which room it faces; probes behind it, at increasing distances, tell whose
+    // wall it is: the wall may be up to a metre and a half thick, so a single fixed probe can miss the room behind it
+    const mid: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const frontPoint: Vec2 = [mid[0] + nx * 0.05, mid[1] + nz * 0.05];
+    const front = rooms.find((r) => pointInPolygon(frontPoint, r.points));
+    // a side facing into a room is that room's own side: a wall shared with the next room never takes the colour one
+    // of the two chose for its outer face, there the room it looks into is asked for its own
+    if (front) return colourOf(front, edgeAt(front, frontPoint), false);
+    // a side facing out: the colour the room behind gives this wall's outer face, else the facade. The first room a
+    // probe behind the face reaches is the one the wall stands in, whatever the wall's thickness
+    let back: Room | undefined;
+    for (const d of [0.1, 0.2, 0.4, 0.8, 1.6, 3.2]) {
+      back = rooms.find((r) => pointInPolygon([mid[0] - nx * d, mid[1] - nz * d], r.points));
+      if (back) break;
+    }
+    // the wall's own edge is the one the face stands on: ask the room for it from the face's mid, not from the probe
+    const outer = back ? colourOf(back, edgeAt(back, mid), true) : null;
+    return outer !== null ? outer : facade;
+  };
+}
+
+/**
+ * The colours of a wall drawn on its own, seen from its end 1 to its end 2: `left` paints the side lying on the
+ * left hand, `right` the other one (#1214). The plan view runs the z axis downwards, so the left side's face
+ * stands where the direction turns left.
+ */
+export function sideColours(dir: Vec2, left: number | null, right: number | null): (a: Vec2, b: Vec2, nx: number, nz: number) => number | null {
+  return (_a, _b, nx, nz) => (dir[0] * nz - dir[1] * nx < 0 ? left : right);
 }
 
 export function buildFloorGeometry(
@@ -450,9 +482,11 @@ export function buildFloorGeometry(
     const b = wallBucket.get(wall)!;
     const ax = unit([wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]]);
     const list = (spans.get(wall) ?? []).sort((p, q) => p.s0 - q.s0);
-    // a wall drawn on its own may have a colour of its own, on both sides (#1101)
-    const own = wall.free && floorSide ? hexColor(floor.walls?.find((w) => w.id === wall.free)?.color) : null;
-    const sideColor = own !== null ? () => own : floorSide;
+    // a wall drawn on its own may have a colour of its own: one for both sides, or one for each of them (#1101, #1214)
+    const free = floorSide && wall.free ? floor.walls?.find((w) => w.id === wall.free) : undefined;
+    const own = hexColor(free?.color);
+    const other = hexColor(free?.color_out);
+    const sideColor = other !== null ? sideColours(ax, own, other) : own !== null ? () => own : floorSide;
     const H = wallHeight(wall, floor.height);
     // under a dormer it may rise above its own height (#1156)
     const reach = reachOf(wall, H);

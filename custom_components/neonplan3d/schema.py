@@ -98,6 +98,11 @@ ROOM_SCHEMA = vol.Schema(
             None, vol.All([vol.Any(None, vol.All(str, vol.Length(max=16)))], vol.Length(max=MAX_POINTS))
         ),
         vol.Optional("wall_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        # the outside of each wall: only where it looks outside the house, never the neighbour's side (#1214)
+        vol.Optional("wall_colors_out"): vol.Any(
+            None, vol.All([vol.Any(None, vol.All(str, vol.Length(max=16)))], vol.Length(max=MAX_POINTS))
+        ),
+        vol.Optional("wall_color_out"): vol.Any(None, vol.All(str, vol.Length(max=16))),
         # thickness of the wall on each edge in m (None = the building's exterior / interior thickness)
         vol.Optional("wall_thickness"): vol.All(
             [vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=0.02, max=1.5)))],
@@ -209,8 +214,18 @@ OPENING_SCHEMA = vol.Schema(
         # highlight in 3D while open (None) or while closed ("closed": a WC or a child's room door)
         vol.Optional("mark", default=None): vol.Any(None, vol.In(["closed"])),
         # windows: board inside and sill outside, "auto" (from 0.3 m sill height, none for a window
-        # directly above another opening), "none", "inside" or "outside"
-        vol.Optional("sill_board", default="auto"): vol.Any(None, vol.In(["auto", "none", "inside", "outside"])),
+        # directly above another opening), "none", "inside", "outside" or the board on both sides (#1214)
+        vol.Optional("sill_board", default="auto"): vol.Any(
+            None, vol.In(["auto", "none", "inside", "outside", "both"])
+        ),
+        # colours of the opening's own parts ("#rrggbb", None = the style's colour) (#1214)
+        vol.Optional("frame_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("sash_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("sill_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("blind_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("glass_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("door_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("door_frame_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
         # ask before moving the blind or garage door (no moving by a swipe then)
         vol.Optional("confirm", default=False): bool,
         vol.Optional("cover", default=None): _ENTITY_REF,
@@ -640,6 +655,10 @@ OUTDOOR_SCHEMA = vol.Schema(
         vol.Optional("bracing", default=False): bool,
         # fences: gates cut into the edges
         vol.Optional("gates"): vol.All([GATE_SCHEMA], vol.Length(max=20)),
+        # its own colours ("#rrggbb", None = the style's): the surface, the low wall, the railing (#1214)
+        vol.Optional("color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("wall_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        vol.Optional("rail_color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
         # cut out of every area beneath it that contains it
         vol.Optional("cut", default=False): bool,
         # pools: round or oval, resized as a whole
@@ -851,8 +870,11 @@ FREE_WALL_SCHEMA = vol.Schema(
             None,
             vol.All([vol.All(vol.Coerce(float), vol.Range(min=0.05, max=20))], vol.Length(min=2, max=2)),
         ),
-        # colour of both sides (#1101, homely styles; None = the room's wall or the facade)
+        # colour of both sides (#1101, homely styles; None = the room's wall or the facade); with color_out set
+        # this is the colour of the left side, seen from end a to end b (#1214)
         vol.Optional("color"): vol.Any(None, vol.All(str, vol.Length(max=16))),
+        # colour of the wall's other side, seen from end a to end b (None = both sides take `color`)
+        vol.Optional("color_out"): vol.Any(None, vol.All(str, vol.Length(max=16))),
     },
     extra=vol.ALLOW_EXTRA,
 )

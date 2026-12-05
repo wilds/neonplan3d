@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Opening } from "../model.ts";
 import type { OpeningInfo } from "./build.ts";
-import { blindInside, buildOpeningParts, lightCover, sillBoards, stackedOnOpening, tiltLeaf } from "./openings.ts";
+import { blindInside, buildOpeningParts, lightCover, openingColors, sillBoards, stackedOnOpening, tiltLeaf } from "./openings.ts";
 
 /** A window (or door) on the wall along x from (sx, sz), as the floor builder describes it. */
 function info(id: string, sx: number, width: number, sill: number, top: number, extra: Partial<Opening> & { axis?: [number, number]; exterior?: boolean; sz?: number } = {}): OpeningInfo {
@@ -77,6 +77,40 @@ test("a board chosen by hand shows on a window down to the floor; a glass wall h
   assert.deepEqual(sillBoards(glass, [glass]), { inside: false, outside: false });
   const glassBoard = info("gb", 1, 2.4, 0.9, 2.4, { style: "glass_wall", sill_board: "inside" });
   assert.deepEqual(sillBoards(glassBoard, [glassBoard]), { inside: true, outside: false });
+});
+
+test("the board may lie on both sides of the window at once (#1214)", () => {
+  // chosen by hand it also shows where the automatic rule would say no: a low sill, an interior wall, a glass wall
+  const low = info("b", 1, 1.2, 0.2, 1.5, { sill_board: "both" });
+  assert.deepEqual(sillBoards(low, [low]), { inside: true, outside: true });
+  const inner = info("bi", 1, 1.2, 0.9, 2.2, { sill_board: "both", exterior: false });
+  assert.deepEqual(sillBoards(inner, [inner]), { inside: true, outside: true });
+  const glass = info("gb", 1, 2.4, 0.9, 2.4, { style: "glass_wall", sill_board: "both" });
+  assert.deepEqual(sillBoards(glass, [glass]), { inside: true, outside: true });
+  const terrace = info("tb", 1, 1.0, 0, 2.1, { sill_board: "both" });
+  assert.deepEqual(sillBoards(terrace, [terrace]), { inside: true, outside: true });
+});
+
+test("an opening colours its own parts instead of the style's; a sash follows the frame (#1214)", () => {
+  const chosen = openingColors(info("c", 1, 1.2, 0.9, 2.2, { frame_color: "#3f6b2f", sash_color: "#c23b22", blind_color: "#2f6b3f", glass_color: "#8899aa" }).opening);
+  assert.equal(chosen.frame.getHex(), 0x3f6b2f);
+  assert.equal(chosen.sash.getHex(), 0xc23b22);
+  assert.equal(chosen.blind.getHex(), 0x2f6b3f);
+  assert.equal(chosen.glass.getHex(), 0x8899aa);
+  // the faces turned up are a lighter version of the same colour, the box under them a darker one
+  assert.ok(chosen.frameTop.r > chosen.frame.r && chosen.frameTop.g > chosen.frame.g);
+  assert.ok(chosen.blindBox.r < chosen.blind.r);
+  // without its own colour a sash takes the frame's, and everything else stays the style's
+  const follows = openingColors({ ...info("c", 1, 1.2, 0.9, 2.2, { frame_color: "#3f6b2f" }).opening, sash_color: null });
+  assert.equal(follows.sash.getHex(), 0x3f6b2f);
+  const plain = openingColors(info("p", 1, 1.2, 0.9, 2.2).opening);
+  assert.notEqual(plain.frame.getHex(), 0x3f6b2f);
+  assert.equal(plain.blind.getHex(), 0xffffff);
+  // a door colours its leaves and, if it wants, its frame
+  const door = openingColors({ ...info("d", 1, 1.0, 0, 2.1, { type: "door" } as Partial<Opening>).opening, door_color: "#7a3b2f", door_frame_color: "#101010" });
+  assert.equal(door.leaf.getHex(), 0x7a3b2f);
+  assert.equal(door.leafFront.getHex(), 0x7a3b2f);
+  assert.equal(door.doorFrame.getHex(), 0x101010);
 });
 
 test("a top-hung window opens its bottom outwards (#327)", () => {

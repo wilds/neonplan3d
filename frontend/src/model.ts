@@ -71,6 +71,13 @@ export interface Room {
   /** Colour of every wall of the room on its own side, unless the wall has its own (null = the style's white). */
   wall_color?: string | null;
   /**
+   * Colour of the other side of each of the room's walls ("#rrggbb", aligned with the points; null = `wall_color_out`):
+   * only the sides which look outside the house, never the side of a wall another room stands in (#1214).
+   */
+  wall_colors_out?: (string | null)[] | null;
+  /** Colour of the outside of all the room's walls, unless an edge has its own (null = the facade colour). */
+  wall_color_out?: string | null;
+  /**
    * Height offset on each edge in m (index = edge); null = 0, e.g. a raised or lowered wall.
    */
   wall_offsets?: (number | null)[];
@@ -85,9 +92,9 @@ export interface Room {
 
 export type OpeningType = "door" | "window" | "garage";
 
-/** Where a window gets its board / sill: automatic, none, only inside or only outside (#655). */
-export type SillBoard = "auto" | "none" | "inside" | "outside";
-export const SILL_BOARDS: readonly SillBoard[] = ["auto", "none", "inside", "outside"];
+/** Where a window gets its board / sill: automatic, none, inside, outside or on both sides (#655, #1214). */
+export type SillBoard = "auto" | "none" | "inside" | "outside" | "both";
+export const SILL_BOARDS: readonly SillBoard[] = ["auto", "none", "inside", "outside", "both"];
 
 /** Entity link of an opening: null = assigned automatically by area, "none" = no entity. */
 export type EntityRef = string | null;
@@ -172,9 +179,23 @@ export interface Opening {
   /**
    * Windows: the window board inside and the sill outside. "auto" (default): both from a sill height of
    * 0.3 m, none for a window that sits directly on another opening of the same wall (a transom light, a
-   * split floor-to-ceiling front, #655); "none", "inside" or "outside" force it.
+   * split floor-to-ceiling front, #655); "none", "inside", "outside" or "both" force it.
    */
   sill_board?: SillBoard | null;
+  /** Colour of the window's frame (#rrggbb, null = the style's colour, #1214). */
+  frame_color?: string | null;
+  /** Colour of the window's sashes (#rrggbb, null = the frame's colour). */
+  sash_color?: string | null;
+  /** Colour of the window board and sill (#rrggbb, null = the style's colour). */
+  sill_color?: string | null;
+  /** Colour of the blind: its box, its slats and its panel (#rrggbb, null = the style's colour). */
+  blind_color?: string | null;
+  /** Colour of the glass (#rrggbb, null = the style's glass colour). */
+  glass_color?: string | null;
+  /** Door: colour of its leaf/leaves (#rrggbb, null = the style's colour). */
+  door_color?: string | null;
+  /** Door: colour of its frame (#rrggbb, null = the style's colour). */
+  door_frame_color?: string | null;
   /** Ask before moving the blind or garage door; it then does not follow a swipe either. */
   confirm?: boolean;
   cover: EntityRef;
@@ -555,8 +576,10 @@ export interface FreeWall {
   height?: number | null;
   /** A sloping top (#834): the height at end a and at end b, straight in between; null = the plain height. */
   slope?: [number, number] | null;
-  /** Colour of both sides ("#rrggbb"; null = the room's wall, or the facade outside the rooms), shown in the homely styles (#1101). */
+  /** Colour of both sides ("#rrggbb"; null = the room's wall, or the facade outside the rooms), shown in the homely styles (#1101). With `color_out` set it is the colour of the left side, seen from end 1 to end 2 (#1214). */
   color?: string | null;
+  /** Colour of the wall's other side, seen from end 1 to end 2 ("#rrggbb"; null = both sides take `color`, #1214). */
+  color_out?: string | null;
   /** Height offset in metres (null = 0), e.g. a raised garden wall or lower plinth. */
   offset?: number | null;
 }
@@ -1331,6 +1354,12 @@ export interface OutdoorArea {
   bracing?: boolean;
   /** Fences: gates cut into the edges (#818), each opening with its entity. */
   gates?: FenceGate[];
+  /** Colour of the area's surface – a terrace or balcony floor, a lawn, a path ("#rrggbb"; null = the style's colour, #1214). */
+  color?: string | null;
+  /** Colour of the low wall (muretto) of a balcony or fence ("#rrggbb"; null = the area's colour). */
+  wall_color?: string | null;
+  /** Colour of a balcony railing or a fence's rails ("#rrggbb"; null = the style's metal colour). */
+  rail_color?: string | null;
   /** This area is cut out of every area beneath it that contains it (a wild patch or pond inside a lawn). */
   cut?: boolean;
   /** Pool: round or oval (chosen before drawing); its outline is made from its box and resized as a whole. */
