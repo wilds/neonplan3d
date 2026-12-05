@@ -8,7 +8,7 @@ import { Color } from "three";
 import type { Floor, GateSpan, OutdoorArea, OutdoorType, Vec2 } from "../model.ts";
 import { areaGround, bounds, centroid, gateSpans, groundDrop, isAxisRect, OUTDOOR_TOP, outdoorGround, outdoorStanding, pointInPolygon, poolFloorY, poolRimY, poolSunken, poolWaterY, signedArea } from "../model.ts";
 import { ALWAYS, type GeoBuffer, type LineBuffer, pushPrism, shade, triangulate } from "./geo.ts";
-import { palette } from "./palette.ts";
+import { palette, hexColor } from "./palette.ts";
 
 interface Look {
   color: number;
@@ -111,11 +111,15 @@ export function pushGate(buf: GeoBuffer, floor: Floor, a: OutdoorArea, span: Gat
   const g = areaGround(floor, a) - groundDrop(floor, a, mid[0], mid[1]);
   const h = Math.max(0.4, (a.height ?? OUTDOOR_TOP.fence) - 0.05);
   const t = Math.min(1, Math.max(0, open));
+  // the gate's bars take the fence's own railing colour when it has one (#1214)
+  const rail = hexColor(a.rail_color);
+  const gateSide = rail !== null ? shade(rail, 0.85).getHex() : GATE_SIDE;
+  const gateTop = rail !== null ? shade(rail, 1.1).getHex() : GATE_TOP;
   // a bar from `from` along u, `l` long and `w` thick
   const bar = (from: Vec2, u: Vec2, l: number, w: number, y0: number, y1: number) => {
     const v: Vec2 = [-u[1] * (w / 2), u[0] * (w / 2)];
     const e: Vec2 = [from[0] + u[0] * l, from[1] + u[1] * l];
-    pushPrism(buf, ccw([[from[0] + v[0], from[1] + v[1]], [e[0] + v[0], e[1] + v[1]], [e[0] - v[0], e[1] - v[1]], [from[0] - v[0], from[1] - v[1]]]), g + y0, g + y1, GATE_SIDE, GATE_TOP);
+    pushPrism(buf, ccw([[from[0] + v[0], from[1] + v[1]], [e[0] + v[0], e[1] + v[1]], [e[0] - v[0], e[1] - v[1]], [from[0] - v[0], from[1] - v[1]]]), g + y0, g + y1, gateSide, gateTop);
   };
   // one leaf from its hinge along u: rails at the foot and the top, stiles at both ends, slats every ~12 cm
   const leaf = (hinge: Vec2, u: Vec2, w: number) => {
@@ -225,6 +229,17 @@ export function pushOutdoor(buf: GeoBuffer, lines: LineBuffer, floor: Floor, wat
     // hedges, fences and pergolas take their own height; the outline can be switched off per area
     const own = outdoorStanding(a.type) && a.height ? a.height : OUTDOOR_TOP[a.type];
     const look = { ...LOOKS[a.type], top: own };
+    // an area may choose its own colours: the surface it shows, the low wall under it, its railing (#1214)
+    const surface = hexColor(a.color);
+    if (surface !== null) {
+      look.color = surface;
+      look.side = shade(surface, 0.82).getHex();
+      look.edge = surface;
+    }
+    const wallC = hexColor(a.wall_color) ?? surface;
+    const wallTop = wallC ?? look.color;
+    const wallSide = wallC !== null ? shade(wallC, 0.82).getHex() : look.side;
+    const rail = hexColor(a.rail_color);
     const poly = ccw(a.points);
     const edge = shade(look.edge, look.edgeAlpha);
     // fences and pergolas may leave their closing edge out (leaning against the house)
@@ -351,7 +366,7 @@ export function pushOutdoor(buf: GeoBuffer, lines: LineBuffer, floor: Floor, wat
             if (wallH > 0) {
               const gy0 = groundAt(a0[0], a0[1]);
               const gy1 = groundAt(a1[0], a1[1]);
-              pushBeam(buf, a0, a1, 0.18, gy0, gy0 + wallH, look.side, look.color, gy1 - gy0);
+              pushBeam(buf, a0, a1, 0.18, gy0, gy0 + wallH, wallSide, wallTop, gy1 - gy0);
               if (a.outline !== false) {
                 lines.seg([a0[0], gy0 + wallH, a0[1]], [a1[0], gy1 + wallH, a1[1]], edge, ALWAYS);
               }
@@ -364,8 +379,9 @@ export function pushOutdoor(buf: GeoBuffer, lines: LineBuffer, floor: Floor, wat
               const [x, z] = at(u0 + ((u1 - u0) * k) / n);
               post(x, z, 0.04, wallH, fenceH);
             }
+            const railC = rail !== null ? new Color(rail) : edge;
             for (const y of [0.35, 0.85]) {
-              lines.seg([a0[0], groundAt(a0[0], a0[1]) + wallH + y * fenceH, a0[1]], [a1[0], groundAt(a1[0], a1[1]) + wallH + y * fenceH, a1[1]], edge, ALWAYS);
+              lines.seg([a0[0], groundAt(a0[0], a0[1]) + wallH + y * fenceH, a0[1]], [a1[0], groundAt(a1[0], a1[1]) + wallH + y * fenceH, a1[1]], railC, ALWAYS);
             }
           }
           // the gate posts are a little stronger and stand from the ground
@@ -421,8 +437,8 @@ export function pushOutdoor(buf: GeoBuffer, lines: LineBuffer, floor: Floor, wat
         const totalH = Math.min(2, Math.max(0.4, a.height ?? 1.0));
         const defaultWallH = Math.min(totalH, Math.max(0.05, a.wall_height ?? 0.4));
         const wallT = Math.min(0.6, Math.max(0.03, a.wall_thickness ?? 0.1));
-        const bar = shade(0x8fb4ff, 0.42);
-        const top = shade(0x37e0ff, 0.55);
+        const bar = rail !== null ? shade(rail, 0.8) : shade(0x8fb4ff, 0.42);
+        const top = rail !== null ? shade(rail, 1.15) : shade(0x37e0ff, 0.55);
         const pts = a.points;
         const nPts = pts.length;
         const y0 = g + look.top;
@@ -489,7 +505,7 @@ export function pushOutdoor(buf: GeoBuffer, lines: LineBuffer, floor: Floor, wat
           if (wh > 0) {
             pIn = innerAt(i, i);
             qIn = innerAt(next, i);
-            pushPrism(buf, ccw([p, q, qIn, pIn]), y0, y0 + wh, look.side, look.color, { aoFrom: y0 - 1 });
+            pushPrism(buf, ccw([p, q, qIn, pIn]), y0, y0 + wh, wallSide, wallTop, { aoFrom: y0 - 1 });
             if (a.outline !== false) {
               lines.seg([p[0], y0 + wh, p[1]], [q[0], y0 + wh, q[1]], edge, ALWAYS);
               lines.seg([pIn[0], y0 + wh, pIn[1]], [qIn[0], y0 + wh, qIn[1]], edge, ALWAYS);
