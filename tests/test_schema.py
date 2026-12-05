@@ -53,8 +53,10 @@ def test_inverted_contact_and_plant_card_offsets() -> None:
     # window board / sill: automatic unless the plan says otherwise (#655)
     assert OPENING_SCHEMA(gate)["sill_board"] == "auto"
     assert OPENING_SCHEMA({**gate, "sill_board": "inside"})["sill_board"] == "inside"
+    # the board on both sides of the window at once (#1214)
+    assert OPENING_SCHEMA({**gate, "sill_board": "both"})["sill_board"] == "both"
     with pytest.raises(vol.Invalid):
-        OPENING_SCHEMA({**gate, "sill_board": "both"})
+        OPENING_SCHEMA({**gate, "sill_board": "inside outside"})
     inv = {"id": "f1", "type": "inverter", "x": 0, "z": 0, "rotation": 0, "w": 0.5, "d": 0.2, "h": 0.6, "variant": None}
     assert "plant_right" not in FURNITURE_SCHEMA(inv)
     moved = FURNITURE_SCHEMA({**inv, "plant_right": 1.5, "plant_up": -2})
@@ -66,6 +68,44 @@ def test_room_ceiling_height() -> None:
     assert "ceiling_height" not in ROOM_SCHEMA(ROOM)
     assert ROOM_SCHEMA({**ROOM, "ceiling_height": 2.5})["ceiling_height"] == 2.5
     assert ROOM_SCHEMA({**ROOM, "ceiling_height": None})["ceiling_height"] is None
+
+
+def test_colours_of_each_side_and_of_each_part() -> None:
+    """A room colours the other side of its walls too, and every part of an opening may colour itself (#1214)."""
+    room = ROOM_SCHEMA({**ROOM, "wall_color_out": "#e9e5de", "wall_colors_out": ["#c9c4bb", None, "#101010"]})
+    assert room["wall_color_out"] == "#e9e5de"
+    assert room["wall_colors_out"] == ["#c9c4bb", None, "#101010"]
+    win = {"id": "o1", "room_id": "r1", "edge": 0, "offset": 1, "type": "window"}
+    win |= {"width": 1.2, "sill": 0.9, "height": 1.3}
+    win |= {
+        "frame_color": "#3f6b2f",
+        "sash_color": "#c23b22",
+        "sill_color": "#d9d2c6",
+        "blind_color": "#c9c6c0",
+        "glass_color": "#cfe6f2",
+        "door_color": None,
+        "door_frame_color": "#101010",
+    }
+    opening = OPENING_SCHEMA(win)
+    assert (opening["frame_color"], opening["sash_color"], opening["sill_color"]) == ("#3f6b2f", "#c23b22", "#d9d2c6")
+    assert opening["blind_color"] == "#c9c6c0" and opening["glass_color"] == "#cfe6f2"
+    assert opening["door_color"] is None and opening["door_frame_color"] == "#101010"
+    # a wall drawn on its own: one colour for each of its sides, seen from end a to end b
+    wall = FREE_WALL_SCHEMA({"id": "w1", "a": [0, 0], "b": [2, 0], "color": "#ff0000", "color_out": "#0000ff"})
+    assert (wall["color"], wall["color_out"]) == ("#ff0000", "#0000ff")
+    assert "color_out" not in FREE_WALL_SCHEMA({"id": "w2", "a": [0, 0], "b": [2, 0]})
+    # an outdoor area colours its surface, its low wall and its railing
+    area = OUTDOOR_SCHEMA(
+        {
+            "id": "t1",
+            "type": "terrace",
+            "points": [[0, 0], [3, 0], [3, 3]],
+            "color": "#cfc8bc",
+            "wall_color": None,
+            "rail_color": "#9aa3ad",
+        }
+    )
+    assert (area["color"], area["wall_color"], area["rail_color"]) == ("#cfc8bc", None, "#9aa3ad")
 
 
 def test_plant_cards_in_floor_views_are_off_by_default() -> None:
