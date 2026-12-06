@@ -63,6 +63,7 @@ The trial card now shows right after the update – plus two fixes.
 Try all extensions free for 7 days – started in NeonPlan, without payment details.
 
 ### New
+- **Roof chimneys:** brick, round, wide (two flues) and steel flue pipe with a rain cap – placed on the roof faces like roof windows, with width, depth (or diameter) and height above the roof (m), draggable in the plan and in the 3D view, on every roof face (also onto another face).
 - **7-day trial of all extensions:** every customer account that lacks an extension finds a card on the extensions page; *Start the trial* installs every Pro add-on and module it does not own for 7 days (bought ones are never touched) (no payment details, no automatic payment, once per account and installation). The furniture workshop's kits come as a preview (build and look, no saving), furniture packs are not part of it. During the trial the page shows the days left and marks each extension from it with *Trial*; a short note shows once two days before the end and once after it. When it ends the trial extensions go away by themselves – settings and plans stay. Tapping a locked Pro feature offers the trial first (needs the shop's matching update).
 - For packs: a signed pack may carry `valid_until` (it is not loaded after that moment and is removed; an expired pack is refused on install and import) and `preview`; a module reads the latter as `host.preview`, and the editor marks a preview module's pages.
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { emptyBuilding, newFloor, type Room, type RoofSection, type Vec2 } from "../model.ts";
 import { DEG } from "./geo.ts";
 import { proposeDormer } from "../roof-sections.ts";
-import { roofFaces } from "../solar.ts";
+import { roofFaces, proposeChimney } from "../solar.ts";
 import { buildRoof, roofFloor } from "./roof.ts";
 import { setNaturalPalette } from "./palette.ts";
 import { Color } from "three";
@@ -370,4 +370,20 @@ test("a flat-roofed bay jutting out over the eave interrupts the main roof's gut
   // without the bay the eave runs through as before
   b.settings.roof.sections = [section];
   assert.ok(eave().some(([a, c]) => a < 1 && c > 11));
+});
+
+test("chimneys on the roof rise above it, in every shape", () => {
+  const mk = () => {
+    const b = house("gable");
+    const face = roofFaces(b)[0];
+    b.settings.roof.chimneys = ["brick", "round", "wide", "steel"].map((shape, i) => ({ ...proposeChimney(face, `c${i}`), shape, u: 1 + i * 2.5 }));
+    return b;
+  };
+  const plain = buildRoof(house("gable"))[0].solid.p;
+  let top0 = -Infinity;
+  for (let i = 1; i < plain.length; i += 3) top0 = Math.max(top0, plain[i]);
+  const withChimneys = buildRoof(mk())[0].solid.p;
+  let top1 = -Infinity;
+  for (let i = 1; i < withChimneys.length; i += 3) top1 = Math.max(top1, withChimneys[i]);
+  assert.ok(top1 > top0, `chimneys above the ridge: ${top0} -> ${top1}`);
 });
