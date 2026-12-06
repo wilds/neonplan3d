@@ -4,7 +4,7 @@
 // A face has a local frame: u runs along the eave (0 … lu), s up the slope from the eave (0 … ls, true
 // length); on a flat roof s runs across, level. A field's u and v place its lower left corner on the face.
 
-import type { Building, Floor, RoofSection, RoofWindow, SolarField, Vec2 } from "./model.ts";
+import type { Building, Floor, RoofChimney, RoofSection, RoofWindow, SolarField, Vec2, ChimneyShape } from "./model.ts";
 import { outdoorGround, pointInPolygon } from "./model.ts";
 import { generateWalls } from "./geometry/walls.ts";
 import { endRuns, sectionEnds, sectionFrame, sectionOverhang, sectionPolygon, sectionProfile, sectionTurn, turnPoint, type SectionTurn } from "./roof-sections.ts";
@@ -616,6 +616,56 @@ export function proposeWindow(face: RoofFace, id: string): RoofWindow {
   const h = ROOF_WINDOW_H;
   const [a, b] = face.span(face.ls / 2);
   return { id, face: face.key, u: Math.round(((a + b - w) / 2) * 100) / 100, v: Math.round(Math.max(0, Math.min(face.ls - h, face.ls * 0.45 - h / 2)) * 100) / 100, w: null, h: null, cover: null, contact: null, tilt: null };
+}
+
+// ---------------------------------------------------------------- chimneys
+
+/** The usual size of each chimney shape: width along the eave, depth in the plan, height above the roof (m). */
+export const CHIMNEY_SIZE: Record<ChimneyShape, { w: number; d: number; h: number }> = {
+  brick: { w: 0.5, d: 0.5, h: 1 },
+  round: { w: 0.4, d: 0.4, h: 1 },
+  wide: { w: 1, d: 0.5, h: 1 },
+  steel: { w: 0.2, d: 0.2, h: 1.2 },
+};
+
+/** A chimney's shape and size, the shape's usual size where none is set. */
+export function chimneySize(c: RoofChimney): { shape: ChimneyShape; w: number; d: number; h: number } {
+  const shape = c.shape ?? "brick";
+  const usual = CHIMNEY_SIZE[shape] ?? CHIMNEY_SIZE.brick;
+  return { shape, w: c.w || usual.w, d: c.d || usual.d, h: c.h || usual.h };
+}
+
+/** A chimney as a field of one module the size of its footprint on the slope, so placing and moving work like a roof window's. */
+export function chimneyAsField(c: RoofChimney, face: RoofFace | null | undefined): SolarField {
+  const { w, d } = chimneySize(c);
+  const slope = face && !face.flat ? Math.cos(face.pitch * DEG) : 1;
+  return { id: c.id, face: c.face, u: c.u, v: c.v, rows: 1, cols: 1, portrait: true, module_w: w, module_h: d / Math.max(0.2, slope), tilt: 0 };
+}
+
+/**
+ * Where a chimney stands: the middle of its footprint in the plan, the plan directions along the eave and across it,
+ * and the roof's lowest and highest point under it (heights above the ground).
+ */
+export function chimneyPlace(face: RoofFace, c: RoofChimney): { center: Vec2; along: Vec2; across: Vec2; low: number; high: number } {
+  const f = chimneyAsField(c, face);
+  const [w, slope] = [f.module_w!, f.module_h!];
+  const at = (u: number, s: number): V3 => [face.o[0] + face.eu[0] * u + face.es[0] * s, face.o[1] + face.eu[1] * u + face.es[1] * s, face.o[2] + face.eu[2] * u + face.es[2] * s];
+  const [p0, p1] = [at(c.u + w / 2, c.v), at(c.u + w / 2, c.v + slope)];
+  const mid = at(c.u + w / 2, c.v + slope / 2);
+  const flat = (v: readonly number[]): Vec2 => {
+    const n = Math.hypot(v[0], v[2]) || 1;
+    return [v[0] / n, v[2] / n];
+  };
+  return { center: [mid[0], mid[2]], along: flat(face.eu), across: flat(face.es), low: Math.min(p0[1], p1[1]), high: Math.max(p0[1], p1[1]) };
+}
+
+/** A new chimney: a brick one near the ridge, in the middle of the face. */
+export function proposeChimney(face: RoofFace, id: string): RoofChimney {
+  const size = CHIMNEY_SIZE.brick;
+  const [from, to] = face.span(face.ls * 0.8);
+  const depth = chimneyAsField({ id, face: face.key, u: 0, v: 0 }, face).module_h!;
+  const cm = (v: number) => Math.round(v * 100) / 100;
+  return { id, face: face.key, u: cm((from + to - size.w) / 2), v: cm(Math.max(0, Math.min(face.ls - depth, face.ls * 0.8 - depth / 2))), shape: "brick", w: null, d: null, h: null };
 }
 
 /**

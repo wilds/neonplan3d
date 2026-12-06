@@ -46,7 +46,7 @@ import { CLIMATE_ATTRS, isPulseDrive, robotRoomSensor, slatTilt, TOGGLE_KINDS } 
 import { homeBuilding, OSM_COPYRIGHT, planMiddle, mapToPlan, SURROUND_RADII, turnMap, hiddenBuildings, mapCorners, ownOutline, surroundFloorId, atGroundLevel, ownUnderPlan } from "../surroundings.ts";
 import { loadOsm } from "../load-osm.ts";
 import { activeSections, sectionFloor, sectionOverhang, dormerParent, effectiveDormer, proposeDormer, sectionGeometry, floorOutline, polygonBox, headroomLines, ridgeHeight, sectionAbove, sectionCutsBelow, roofToSections, sectionFrame, sectionTurn, turnPoint, turnSectionAbout, wallTopUnder, mansardUpperPitch, MANSARD_UPPER_MIN, MANSARD_UPPER_MAX } from "../roof-sections.ts";
-import { bestFace, clampField, faceAt, faceCompass, fieldFace, fieldModules, GROUND, moveField, pointOnFace, proposeField, proposeGroundField, proposeWindow, proposeWallField, roofFaces, rowCounts, turnGroundField, fieldCenter, wallFaces, windowAsField, windowCorners, onFace, onField, rayOnFace, type RoofFace } from "../solar.ts";
+import { bestFace, clampField, faceAt, faceCompass, fieldFace, fieldModules, GROUND, moveField, pointOnFace, proposeChimney, proposeField, proposeGroundField, proposeWindow, proposeWallField, roofFaces, rowCounts, turnGroundField, fieldCenter, wallFaces, windowAsField, windowCorners, onFace, onField, rayOnFace, chimneyAsField, chimneyPlace, chimneySize, type RoofFace } from "../solar.ts";
 import type { SurfaceGrab, SurfaceRay } from "../viewer/viewer3d.ts";
 import { storedImageIds } from "../transfer.ts";
 import { fromWall, furnitureOnWall, openingsOnWall, roomEdgeFrame, slideAlong, toWall, type WallFrame } from "../geometry/wall-frame.ts";
@@ -151,6 +151,9 @@ import {
   type SolarField,
   type SolarString,
   type RoofWindow,
+  type RoofChimney,
+  CHIMNEY_SHAPES,
+  type ChimneyShape,
   ROOF_SHAPES,
   type MarkerShow,
   MARKER_SHOWS,
@@ -221,7 +224,7 @@ type Drag =
   | { kind: "rect"; start: Vec2; end: Vec2; outdoor?: boolean; hole?: boolean; stairs?: boolean; roof?: boolean }
   | { kind: "roofmove"; id: string; start: Vec2; startScreen: [number, number]; base: Building; moved: boolean }
   | { kind: "solarturn"; id: string; base: Building; moved: boolean }
-  | { kind: "solarmove"; id: string; start: Vec2; startScreen: [number, number]; base: Building; moved: boolean; grab: { du: number; ds: number } | null; win?: boolean }
+  | { kind: "solarmove"; id: string; start: Vec2; startScreen: [number, number]; base: Building; moved: boolean; grab: { du: number; ds: number } | null; win?: boolean; chimney?: boolean }
   | { kind: "outvertex"; id: string; index: number; base: Building; moved: boolean }
   | { kind: "stripvertex"; id: string; index: number; base: Building; moved: boolean }
   | { kind: "outbox"; id: string; corner: number; base: Building; moved: boolean }
@@ -459,6 +462,7 @@ export class Fp3dEditor extends LitElement {
     _solarId: { state: true },
     _solarPick: { state: true },
     _roofWinId: { state: true },
+    _roofChimneyId: { state: true },
     _energyNote: { state: true },
     _placeHub: { state: true },
     _cableId: { state: true },
@@ -623,6 +627,8 @@ export class Fp3dEditor extends LitElement {
   private declare _solarPick: boolean;
   /** Selected roof window (roof tool). */
   private declare _roofWinId: string | null;
+  /** Selected chimney (roof tool). */
+  private declare _roofChimneyId: string | null;
   /** What the import from the energy dashboard did (shown under its button). */
   private declare _energyNote: string | null;
   /** The next tap in the plan sets the cable hub (energy tool, #841). */
@@ -843,6 +849,7 @@ export class Fp3dEditor extends LitElement {
     this._solarId = null;
     this._solarPick = false;
     this._roofWinId = null;
+    this._roofChimneyId = null;
     this._energyNote = null;
     this._placeHub = false;
     this._cableId = null;
@@ -1374,7 +1381,7 @@ export class Fp3dEditor extends LitElement {
   }
 
   /** A solar field or roof window grabbed in the 3D pane: its grab point on its face, and the plan before. */
-  private grab3d: { id: string; win: boolean; du: number; ds: number; base: Building; moved: boolean } | null = null;
+  private grab3d: { id: string; win: boolean; chimney?: boolean; du: number; ds: number; base: Building; moved: boolean } | null = null;
 
   /** Moves solar fields (energy tool) and roof windows (roof tool) in the 3D pane, along the faces under the pointer. */
   private surfaceGrabber: SurfaceGrab = {
@@ -1387,22 +1394,39 @@ export class Fp3dEditor extends LitElement {
     },
   };
 
+  /** A solar field, or a roof window or chimney as a field of one module, for moving it along the roof faces. */
+  private fittingField(doc: Building, id: string, kind: "field" | "win" | "chimney"): SolarField | undefined {
+    if (kind === "field") return doc.settings.roof.solar?.find((x) => x.id === id);
+    if (kind === "win") {
+      const w = doc.settings.roof.windows?.find((x) => x.id === id);
+      return w ? windowAsField(w) : undefined;
+    }
+    const c = doc.settings.roof.chimneys?.find((x) => x.id === id);
+    return c ? chimneyAsField(c, roofFaces(doc).find((f) => f.key === c.face)) : undefined;
+  }
+
   private grab3dStart(ray: SurfaceRay): boolean {
     const doc = this._doc;
     const roof = roofFaces(doc);
-    let best: { id: string; win: boolean; t: number; du: number; ds: number } | null = null;
-    const consider = (id: string, win: boolean, face: RoofFace | null, field: SolarField, locked = false) => {
+    let best: { id: string; win: boolean; chimney?: boolean; t: number; du: number; ds: number } | null = null;
+    const consider = (id: string, win: boolean, face: RoofFace | null, field: SolarField, locked = false, chimney = false) => {
       if (!face || locked) return;
       const hit = rayOnFace(face, ray.o, ray.d);
       if (!hit || !onField(face, field, hit.u, hit.s) || (best && best.t <= hit.t)) return;
-      best = { id, win, t: hit.t, du: hit.u - field.u, ds: hit.s - field.v };
+      best = { id, win, chimney, t: hit.t, du: hit.u - field.u, ds: hit.s - field.v };
     };
     if (this._tool === "energy") for (const f of doc.settings.roof.solar ?? []) consider(f.id, false, fieldFace(doc, f, roof), f, !!f.locked);
     if (this._tool === "roof") for (const w of doc.settings.roof.windows ?? []) consider(w.id, true, roof.find((x) => x.key === w.face) ?? null, windowAsField(w), !!w.locked);
+    if (this._tool === "roof")
+      for (const c of doc.settings.roof.chimneys ?? []) {
+        const face = roof.find((x) => x.key === c.face) ?? null;
+        consider(c.id, false, face, chimneyAsField(c, face), !!c.locked, true);
+      }
     if (!best) return false;
-    const b = best as { id: string; win: boolean; du: number; ds: number };
-    this.grab3d = { id: b.id, win: b.win, du: b.du, ds: b.ds, base: doc, moved: false };
-    if (b.win) this._roofWinId = b.id;
+    const b = best as { id: string; win: boolean; chimney?: boolean; du: number; ds: number };
+    this.grab3d = { id: b.id, win: b.win, chimney: b.chimney, du: b.du, ds: b.ds, base: doc, moved: false };
+    if (b.chimney) this._roofChimneyId = b.id;
+    else if (b.win) this._roofWinId = b.id;
     else this.selectSolar(b.id);
     return true;
   }
@@ -1411,12 +1435,11 @@ export class Fp3dEditor extends LitElement {
     const g = this.grab3d;
     if (!g) return;
     const doc = g.base;
-    const winSrc = g.win ? doc.settings.roof.windows?.find((x) => x.id === g.id) : undefined;
-    const src = g.win ? (winSrc ? windowAsField(winSrc) : undefined) : doc.settings.roof.solar?.find((x) => x.id === g.id);
+    const src = this.fittingField(doc, g.id, g.win ? "win" : g.chimney ? "chimney" : "field");
     if (!src) return;
     const own = fieldFace(doc, src);
     // free-standing fields stay on their own level; the others go to the face nearest under the pointer
-    const faces = own?.unbounded ? [own] : g.win ? roofFaces(doc) : [...roofFaces(doc), ...wallFaces(doc)];
+    const faces = own?.unbounded ? [own] : g.win || g.chimney ? roofFaces(doc) : [...roofFaces(doc), ...wallFaces(doc)];
     let best: { face: RoofFace; t: number; u: number; s: number } | null = null;
     for (const face of faces) {
       const hit = rayOnFace(face, ray.o, ray.d);
@@ -1430,8 +1453,8 @@ export class Fp3dEditor extends LitElement {
     g.moved = true;
     this.change(
       (d) => {
-        if (g.win) {
-          const w = d.settings.roof.windows?.find((x) => x.id === g.id);
+        if (g.win || g.chimney) {
+          const w = g.win ? d.settings.roof.windows?.find((x) => x.id === g.id) : d.settings.roof.chimneys?.find((x) => x.id === g.id);
           if (w) Object.assign(w, { face: face.key, ...kept });
           return;
         }
@@ -2109,6 +2132,7 @@ export class Fp3dEditor extends LitElement {
       if (win) {
         this._roofWinId = win;
         this._roofId = null;
+        this._roofChimneyId = null;
         const w = this._doc.settings.roof.windows?.find((x) => x.id === win);
         const face = w ? roofFaces(this._doc).find((f) => f.key === w.face) : undefined;
         const hit = face ? pointOnFace(face, world) : null;
@@ -2116,7 +2140,22 @@ export class Fp3dEditor extends LitElement {
         this.drag = this.isAdmin && !w?.locked ? { kind: "solarmove", id: win, start: world, startScreen: local, base: this._doc, moved: false, grab, win: true } : { kind: "pan", last: local };
         return;
       }
-      if (this._tool === "roof") this._roofWinId = null;
+      const chimney = this._tool === "roof" ? target.closest("[data-chimney]")?.getAttribute("data-chimney") : null;
+      if (chimney) {
+        this._roofChimneyId = chimney;
+        this._roofId = null;
+        this._roofWinId = null;
+        const c = this._doc.settings.roof.chimneys?.find((x) => x.id === chimney);
+        const face = c ? roofFaces(this._doc).find((f) => f.key === c.face) : undefined;
+        const hit = face ? pointOnFace(face, world) : null;
+        const grab = c && hit ? { du: hit.u - c.u, ds: hit.s - c.v } : null;
+        this.drag = this.isAdmin && !c?.locked ? { kind: "solarmove", id: chimney, start: world, startScreen: local, base: this._doc, moved: false, grab, chimney: true } : { kind: "pan", last: local };
+        return;
+      }
+      if (this._tool === "roof") {
+        this._roofWinId = null;
+        this._roofChimneyId = null;
+      }
       const device = this._tool === "energy" ? target.closest(".fp3d-energy-item")?.getAttribute("data-furniture") : null;
       if (device) {
         // an energy device (inverter, battery, wallbox): selected and moved like furniture
@@ -2560,10 +2599,9 @@ export class Fp3dEditor extends LitElement {
       case "solarmove": {
         if (!drag.moved && Math.hypot(local[0] - drag.startScreen[0], local[1] - drag.startScreen[1]) < 5) return;
         drag.moved = true;
-        const winSrc = drag.win ? drag.base.settings.roof.windows?.find((x) => x.id === drag.id) : undefined;
-        const src = drag.win ? (winSrc ? windowAsField(winSrc) : undefined) : drag.base.settings.roof.solar?.find((x) => x.id === drag.id);
+        const src = this.fittingField(drag.base, drag.id, drag.win ? "win" : drag.chimney ? "chimney" : "field");
         // roof faces, and the walls of the floor the plan shows
-        const faces = drag.win ? roofFaces(drag.base) : [...roofFaces(drag.base), ...(this._floorId ? wallFaces(drag.base, this._floorId) : [])];
+        const faces = drag.win || drag.chimney ? roofFaces(drag.base) : [...roofFaces(drag.base), ...(this._floorId ? wallFaces(drag.base, this._floorId) : [])];
         const own = src ? fieldFace(drag.base, src, faces) : null;
         if (!src || !own) return;
         const step = e.altKey ? 0.01 : 0.05;
@@ -2591,8 +2629,8 @@ export class Fp3dEditor extends LitElement {
         const kept = clampField(face, { ...src, face: face.key, u, v, tilt: face.flat ? (src.tilt ?? 15) : src.tilt });
         this.change(
           (doc) => {
-            if (drag.win) {
-              const w = doc.settings.roof.windows?.find((x) => x.id === drag.id);
+            if (drag.win || drag.chimney) {
+              const w = drag.win ? doc.settings.roof.windows?.find((x) => x.id === drag.id) : doc.settings.roof.chimneys?.find((x) => x.id === drag.id);
               if (w) Object.assign(w, { face: face.key, ...kept });
               return;
             }
@@ -4428,6 +4466,143 @@ export class Fp3dEditor extends LitElement {
       </section>`;
   }
 
+  /** Chimneys over the plan (roof tool), the selected one highlighted. */
+  private renderChimneys() {
+    const chimneys = this._doc.settings.roof.chimneys ?? [];
+    if (!chimneys.length) return nothing;
+    const faces = new Map(roofFaces(this._doc).map((f) => [f.key, f]));
+    return svg`<g class="fp3d-roofwin-layer">${chimneys.map((c) => {
+      const face = faces.get(c.face);
+      if (!face) return nothing;
+      const { w, d } = chimneySize(c);
+      const place = chimneyPlace(face, c);
+      const { center: m, along: a, across: x } = place;
+      const round = c.shape === "round" || c.shape === "steel";
+      const r = Math.min(w, d) / 2;
+      let points: string;
+      if (round) {
+        points = Array.from({ length: 16 }, (_, i) => {
+          const px = m[0] + Math.cos((i / 16) * 2 * Math.PI) * r;
+          const pz = m[1] + Math.sin((i / 16) * 2 * Math.PI) * r;
+          return this.toScreen([px, pz]).join(",");
+        }).join(" ");
+      } else {
+        const corner = (su: number, sd: number): [number, number] => [m[0] + a[0] * (w / 2) * su + x[0] * (d / 2) * sd, m[1] + a[1] * (w / 2) * su + x[1] * (d / 2) * sd];
+        points = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)].map((p) => this.toScreen([p[0], p[1]]).join(",")).join(" ");
+      }
+      return svg`<g data-chimney=${c.id} class=${`fp3d-chimney${c.id === this._roofChimneyId ? " fp3d-roofwin-sel" : ""}`}><polygon points=${points} /></g>`;
+    })}</g>`;
+  }
+
+  private addChimney(): void {
+    if (!this.isAdmin) return;
+    const faces = roofFaces(this._doc).filter((f) => !f.flat);
+    const face = bestFace(faces, this._doc.settings.north ?? 0) ?? roofFaces(this._doc)[0];
+    if (!face) return;
+    const c = proposeChimney(face, uid("chim"));
+    this.change((doc) => (doc.settings.roof.chimneys = [...(doc.settings.roof.chimneys ?? []), c]));
+    this._roofChimneyId = c.id;
+    this._roofId = null;
+  }
+
+  private updateChimney(patch: Partial<RoofChimney>): void {
+    const id = this._roofChimneyId;
+    if (!id || !this.isAdmin) return;
+    this.change((doc) => {
+      const c = doc.settings.roof.chimneys?.find((x) => x.id === id);
+      if (!c) return;
+      Object.assign(c, patch);
+      const face = roofFaces(doc).find((x) => x.key === c.face);
+      if (face) Object.assign(c, clampField(face, chimneyAsField(c, face)));
+    });
+  }
+
+  private deleteChimney(): void {
+    const id = this._roofChimneyId;
+    if (!id || !this.isAdmin) return;
+    this.change((doc) => (doc.settings.roof.chimneys = (doc.settings.roof.chimneys ?? []).filter((x) => x.id !== id)));
+    this._roofChimneyId = null;
+  }
+
+  private renderChimneyList() {
+    const chimneys = this._doc.settings.roof.chimneys ?? [];
+    const faces = new Map(roofFaces(this._doc).map((f) => [f.key, f]));
+    return html`<section>
+      <h3>🔥 ${this.t("chimneys")}</h3>
+      <p class="fp3d-sub">${this.t(faces.size ? "roof_windows_hint" : "solar_no_roof")}</p>
+      ${chimneys.length
+        ? html`<div class="fp3d-room-list">
+            ${chimneys.map((c, i) => {
+              const face = faces.get(c.face);
+              const shape = c.shape ?? "brick";
+              return html`<div class="fp3d-row">
+                <button class="fp3d-dev-name" @click=${() => {
+                  this._roofChimneyId = c.id;
+                  this._roofId = null;
+                }}>
+                  <span>${this.t("chimney")} ${i + 1} · ${face ? this.faceLabel(face) : this.t("solar_face_gone")} · ${this.t(`chimney_${shape}` as I18nKey)}</span>
+                </button>
+              </div>`;
+            })}
+          </div>`
+        : nothing}
+      <div class="fp3d-actions"><button class="fp3d-btn" ?disabled=${!this.isAdmin || !faces.size} @click=${() => this.addChimney()}>+ ${this.t("chimney")}</button></div>
+    </section>`;
+  }
+
+  private renderChimneyForm(c: RoofChimney) {
+    const admin = this.isAdmin;
+    const faces = roofFaces(this._doc);
+    const set = (patch: Partial<RoofChimney>) => this.updateChimney(patch);
+    const index = (this._doc.settings.roof.chimneys ?? []).findIndex((x) => x.id === c.id) + 1;
+    const size = chimneySize(c);
+    const isRound = size.shape === "round" || size.shape === "steel";
+    return html`<button class="fp3d-btn fp3d-back" @click=${() => (this._roofChimneyId = null)}>‹ ${this.t("roof_sections")}</button>
+      <section>
+        <div class="fp3d-h3row">
+          <h3>🔥 ${this.t("chimney")} ${index}</h3>
+          ${admin
+            ? html`<button class="fp3d-btn fp3d-fix" aria-pressed=${!!c.locked} title=${this.t("fix_hint")} @click=${() => set({ locked: !c.locked })}>
+                ${c.locked ? `🔒 ${this.t("unfix")}` : `🔓 ${this.t("fix")}`}
+              </button>`
+            : nothing}
+        </div>
+        <div class="fp3d-form">
+          <label class="fp3d-field fp3d-wide"
+            >${this.t("chimney_shape")}
+            <select ?disabled=${!admin} @change=${(e: Event) => {
+              const next = (e.target as HTMLSelectElement).value as ChimneyShape;
+              set({ shape: next, w: null, d: null, h: null });
+            }}>
+              ${CHIMNEY_SHAPES.map((s) => html`<option value=${s} ?selected=${size.shape === s}>${this.t(`chimney_${s}` as I18nKey)}</option>`)}
+            </select></label
+          >
+          <label class="fp3d-field fp3d-wide"
+            >${this.t("solar_face")}
+            <select ?disabled=${!admin} @change=${(e: Event) => {
+              const next = faces.find((x) => x.key === (e.target as HTMLSelectElement).value);
+              if (next) set({ ...proposeChimney(next, c.id), w: c.w, d: c.d, h: c.h, name: c.name, locked: c.locked });
+            }}>
+              ${faces.map((x) => html`<option value=${x.key} ?selected=${x.key === c.face}>${this.faceLabel(x)}</option>`)}
+            </select></label
+          >
+          ${isRound
+            ? this.len(this.t("chimney_diameter"), size.w, (v) => set({ w: Math.max(0.1, Math.min(3, round(v))), d: Math.max(0.1, Math.min(3, round(v))) }), 0.01, 0.2)
+            : html`<label class="fp3d-field">${this.t("width")}<input class="fp3d-num" type="number" step="0.01" min="0.1" max="3" ?disabled=${!admin} .value=${round(size.w)} @change=${(e: Event) => set({ w: Math.max(0.1, Math.min(3, round((e.target as HTMLInputElement).valueAsNumber))) })} /></label>
+                ${this.len(this.t("chimney_depth"), size.d, (v) => set({ d: Math.max(0.1, Math.min(3, round(v))) }), 0.01, 0.2)}`}
+          ${this.len(this.t("chimney_height"), size.h, (v) => set({ h: Math.max(0.2, Math.min(5, round(v))) }), 0.01, 0.2)}
+          ${this.len(this.t("solar_u"), c.u, (v) => set({ u: round(v) }), 0.05)}
+          ${this.len(this.t("solar_v"), c.v, (v) => set({ v: round(v) }), 0.05)}
+          <label class="fp3d-field fp3d-wide"
+            >${this.t("roof_window_name")}
+            <input .value=${c.name ?? ""} ?disabled=${!admin} maxlength="64" @change=${(e: Event) => set({ name: (e.target as HTMLInputElement).value.trim() || null })}
+            /></label>
+        </div>
+        <p class="fp3d-sub">${this.t("chimney_hint")}</p>
+        ${admin ? html`<div class="fp3d-actions"><button class="fp3d-btn fp3d-danger" @click=${() => this.deleteChimney()}>${this.t("delete")}</button></div>` : nothing}
+      </section>`;
+  }
+
   /** Energy tool: a round marker with a symbol and its name on every energy device of the floor, above all else. */
   /** The cables' ways (with a still picture of the flows: all sensors at zero), once per document. */
   private cableSegments(): FlowSegment[] {
@@ -4971,6 +5146,8 @@ export class Fp3dEditor extends LitElement {
     const sec = roof.type === "custom" ? this.roofSection : undefined;
     const win = this._roofWinId ? roof.windows?.find((x) => x.id === this._roofWinId) : undefined;
     if (win) return this.renderRoofWindowForm(win);
+    const chimney = this._roofChimneyId ? roof.chimneys?.find((x) => x.id === this._roofChimneyId) : undefined;
+    if (chimney) return this.renderChimneyForm(chimney);
     if (sec) return this.renderRoofSectionForm(sec);
     const sections = roof.type === "custom" ? (roof.sections ?? []) : [];
     return html`${this.renderRoofBasics()}
@@ -4994,7 +5171,7 @@ export class Fp3dEditor extends LitElement {
               <button class="fp3d-btn" ?disabled=${!admin} @click=${() => this.change((doc) => (doc.settings.roof.type = "gable"))}>${this.t("roof_sections_off")}</button>
             </div>`}
     </section>
-    ${this.renderRoofWindowList()}`;
+    ${this.renderRoofWindowList()}${this.renderChimneyList()}`;
   }
 
   /** Sidebar of the energy tool: the selected solar field, or the overview (fields, strings). */
@@ -7608,7 +7785,7 @@ export class Fp3dEditor extends LitElement {
               ${floor ? this.renderOutdoorHandles(floor) : nothing}
               ${this.room && this._tool === "select" && !this._openingId && !this._furnitureId && !this._deviceId ? this.renderSplitMarks(this.room) : nothing}
               ${floor ? this.renderHeadroom(floor) : nothing}
-              ${this._tool === "roof" ? svg`${this.renderRoofSections()}${this.renderRoofWindows()}` : this._tool === "energy" ? svg`${this.renderRoofSections()}${this.renderSolarFields()}${this.renderCables()}${this.renderEnergyMarkers()}` : this._tool === "pool" && floor && this.pipeRules ? this.renderPoolPlan(floor) : nothing} ${this.renderDraft()} ${this.renderGuides()}
+              ${this._tool === "roof" ? svg`${this.renderRoofSections()}${this.renderRoofWindows()}${this.renderChimneys()}` : this._tool === "energy" ? svg`${this.renderRoofSections()}${this.renderSolarFields()}${this.renderCables()}${this.renderEnergyMarkers()}` : this._tool === "pool" && floor && this.pipeRules ? this.renderPoolPlan(floor) : nothing} ${this.renderDraft()} ${this.renderGuides()}
             </svg>
             ${this.renderContext()}
             <p class="fp3d-hint ${this._fixedHint ? "fp3d-hint-fixed" : ""}">${!floor ? this.t("hint_empty") : this._pickPoint ? this._pickPoint.prompt : this._bgMap ? this.t(`bg_map_${this._bgMap.length + 1}` as I18nKey) : this._wallPick ? this.t("hint_wall_pick") : this._fixedHint ? this.t("fixed_drag_hint") : this._tool === "outdoor" && this._outdoorFree ? this.t("hint_outdoor_free") : this._tool === "pool" && this._jointPlace ? this.t("hint_joint_place") : this._tool === "pool" && this._pipeMode ? this.t(!this.poolArea ? "hint_pipe_pool" : this._pipeDraft ? "hint_pipe_next" : "hint_pipe_start") : this._tool === "pool" && released("pool") ? this.t("hint_pool_tech") : this.t(`hint_${this._tool}` as I18nKey)}</p>
@@ -19940,6 +20117,15 @@ export class Fp3dEditor extends LitElement {
         cursor: move;
       }
       .fp3d-roofwin-sel polygon {
+        stroke: #ffd75a;
+      }
+      .fp3d-chimney polygon {
+        fill: color-mix(in srgb, #7a4a4a 75%, transparent);
+        stroke: #e3e9f5;
+        stroke-width: 2;
+        cursor: move;
+      }
+      .fp3d-chimney.fp3d-roofwin-sel polygon {
         stroke: #ffd75a;
       }
       .fp3d-tool-energy .fp3d-roof-layer {

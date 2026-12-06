@@ -62,6 +62,14 @@
         updates: params.has("shop") ? [{ id: "mastershort.kitchen", name: "Küche", release: 2, added: 10, at: Date.now() / 1000 - 600 }] : [],
       };
       let building = params.has("empty") ? { version: 1, floors: [], settings: { wall_exterior: 0.24, wall_interior: 0.12, grid: 0.05 } } : DEMO_BUILDING;
+      if (params.has("chimney") && building.settings?.roof) {
+        // ?chimney: one of each chimney shape on the first sloped roof face
+        building = structuredClone(building);
+        const roof = building.settings.roof;
+        const side = params.get("chimney") === "b" ? "b" : "a";
+        const face = roof.type === "custom" ? `${roof.sections?.[0]?.id}:${side}` : `main:${side}`;
+        roof.chimneys = ["brick", "round", "wide", "steel"].map((shape, i) => ({ id: `c${i}`, face, u: 1 + i * 2, v: 2.5, shape }));
+      }
       // add-ons not out yet (Pool Pro) only on a local preview or with ?pool: the public demo shows neither the pool's
       // technical room (pump, sand filter, valves, heat pump) nor its pipes (#1063)
       // ?public shows a local preview exactly like the online demo (for pictures of the manual)

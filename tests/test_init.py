@@ -373,6 +373,7 @@ async def test_outdoor_roof_and_north_get_defaults(hass: HomeAssistant, hass_ws_
         "solar": [],
         "strings": [],
         "windows": [],
+        "chimneys": [],
         "hologram": None,
         "cables": [],
     }
