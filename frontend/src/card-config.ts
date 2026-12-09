@@ -152,6 +152,8 @@ export interface CardConfig {
   voice_area?: string;
   /** Scene and script chips of the selected room (default true). */
   scenes?: boolean;
+  /** How opaque the see-through walls are, 0 … 100 % (default 20). */
+  glass_walls?: number;
   /** Motion trail: where motion was reported in the last half hour, with times (default off). */
   motion_trail?: boolean;
   /** Weather outside the house: rain, snow, fog, clouds, sun and moon (default on). */

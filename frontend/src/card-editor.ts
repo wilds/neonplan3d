@@ -798,6 +798,13 @@ export class Floorplan3dCardEditor extends LitElement {
           ${this._config.accent ? html`<button type="button" class="link" @click=${() => this.set("accent", undefined)}>${this.t("accent_reset")}</button>` : nothing}
         </label>
         ${this.select("walls", "card_walls", [["auto", "walls_auto"], ["cut", "walls_cut"]], v.walls)}
+        <label class="field" title=${this.t("glass_walls_hint")}
+          >${this.t("glass_walls")} (${this._config.glass_walls ?? 20} %)
+          <input type="range" min="0" max="100" step="5" .value=${String(this._config.glass_walls ?? 20)} @change=${(e: Event) => {
+            const value = Number((e.target as HTMLInputElement).value);
+            this.set("glass_walls", value === 20 ? undefined : value);
+          }} />
+        </label>
         ${this.select("quality", "quality", [["auto", "quality_auto"], ["low", "quality_low"], ["high", "quality_high"]], v.quality)}
         ${this.select("floor_stack", "card_floor_stack", [["dim", "floor_stack_dim"], ["stacked", "floor_stack_stacked"], ["single", "floor_stack_single"]], v.floor_stack)}
       </div>

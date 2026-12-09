@@ -2948,5 +2948,7 @@
  "outdoor_color": "Superficie",
  "outdoor_color_wall": "Muretto",
  "outdoor_color_rail": "Ringhiera",
- "outdoor_color_hint": "Senza scelta resta il colore dello stile."
+ "outdoor_color_hint": "Senza scelta resta il colore dello stile.",
+ "glass_walls": "Pareti di vetro",
+ "glass_walls_hint": "Quanto sono coprenti le pareti attraverso cui si guardano le stanze: a sinistra quasi invisibili, a destra opache. Per questo schermo."
 }
