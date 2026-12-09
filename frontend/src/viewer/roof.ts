@@ -7,10 +7,12 @@ import { Color } from "three";
 import type { Building, Floor, RoofSection, SolarField, Vec2 } from "../model.ts";
 import { pointInPolygon, polygonArea } from "../model.ts";
 import { generateWalls, slopeTop } from "../geometry/walls.ts";
-import { coversIn, crossAsWing, cutHole, cutUnder, overhangTrim, lineOutside, meetLine, sectionCovers, sectionFloor, sectionsCut, dormerHoles, dormerParent, effectiveDormer, turnedDormer, offsetPolygon, sectionGeometry, sectionHeightAt, sectionPolygon, sectionFrame, sectionOverhang, sectionProfile, sectionUV, wingJunction, wingSection, type LocalCover, type Q, type SectionOverhang } from "../roof-sections.ts";
-import { ALWAYS, DEG, GeoBuffer, LineBuffer, pushPrism, shade } from "./geo.ts";
+import { coversIn, crossAsWing, cutHole, cutUnder, floorOutline, overhangTrim, lineOutside, meetLine, sectionCovers, sectionFloor, sectionsCut, dormerHoles, dormerParent, effectiveDormer, turnedDormer, offsetPolygon, sectionGeometry, sectionHeightAt, sectionPolygon, sectionFrame, sectionOverhang, sectionProfile, sectionUV, wingJunction, wingSection, type LocalCover, type Q, type SectionOverhang } from "../roof-sections.ts";
+import { clipConvex } from "../geometry/area.ts";
+import { ALWAYS, DEG, GeoBuffer, LineBuffer, pushPrism, shade, triangulate } from "./geo.ts";
 import { fieldModules, roofFaces, roofFootprint, roofWindowRoom, windowCorners, chimneyPlace, chimneySize, type RoofFace } from "../solar.ts";
 import { facadeColor, palette, roofColor } from "./palette.ts";
+import { wallColors } from "./build.ts";
 
 /** Colours of the parts: neon, or natural materials while a homely style is on. */
 // (the homely roof takes the house's roof colour, its underside a little darker; a gable the facade colour)
@@ -471,7 +473,12 @@ function buildSections(b: Building, sections: readonly RoofSection[], overhang: 
     if (sec.dormer || parent) part.cheekDirs = cheekDirs;
     // … and where a floor wall stands in their plane (the room's wall right under the dormer's front), they leave that
     // wall's height to it: its windows and doors show through (#1185)
-    pushSection(part.solid, part.lines, drawn, plan.ov, floor.elevation, part.glass, attic, holes, frontEnd, cut, keep, sec.dormer || parent ? inWall : null, slope, sec.dormer || parent ? cheekFold : null);
+    const [ext, int] = [b.settings.wall_exterior, b.settings.wall_interior];
+    const floorPoly = sec.walls_from_floor && !sec.open && !attic
+      ? floorOutline(floor.rooms, floor.walls ?? [], ext, int) ?? floorOutline(floor.rooms, floor.walls ?? [], ext, int, true)
+      : null;
+    const floorWallColor = floorPoly ? wallColors(floor) : undefined;
+    pushSection(part.solid, part.lines, drawn, plan.ov, floor.elevation, part.glass, attic, holes, frontEnd, cut, keep, sec.dormer || parent ? inWall : null, slope, sec.dormer || parent ? cheekFold : null, floorPoly, ext, floorWallColor);
   }
   // the closed roofs first: the first part is the one the main roof's solar fields belong to
   return [...parts.values()].sort((p, q) => Number(p.lift === false) - Number(q.lift === false));
@@ -510,6 +517,12 @@ export function pushSection(
   slope: ((x: number, z: number) => number | null) | null = null,
   /** A dormer: the fold value of a wall facing a plan direction (its front and cheeks turn into glass, #1431). */
   wallFold: ((out: Vec2) => number) | null = null,
+  /** Floor outline below a free-shaped section: walls under the roof continue this outline up to the slope. */
+  floorPoly: Vec2[] | null = null,
+  /** Thickness of the inherited wall from the floor below. */
+  wallThick = 0.3,
+  /** Wall colour lookup from the floor below. */
+  wallColor: ((a: Vec2, b: Vec2, nx: number, nz: number) => number | null) | undefined = undefined,
 ): void {
   const fr = sectionFrame(s);
   const pr = sectionProfile(s);
@@ -535,6 +548,58 @@ export function pushSection(
     const o = fr.at(0, 0);
     const q = fr.at(du, dv);
     return wallFold([q[0] - o[0], q[1] - o[1]]);
+  };
+  const pushFloorWalls = (roofPoly: Vec2[], heightAtXZ: (x: number, z: number) => number) => {
+    if (!floorPoly) return;
+    const foot = s.base;
+    const roofPolyPad = offsetPolygon(roofPoly, 0.05);
+    for (let i = 0; i < floorPoly.length; i++) {
+      const j = (i + 1) % floorPoly.length;
+      const [ax, az] = floorPoly[i];
+      const [bx, bz] = floorPoly[j];
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 1e-6) continue;
+      const tx = (bx - ax) / len;
+      const tz = (bz - az) / len;
+      const mx0 = (ax + bx) * 0.5;
+      const mz0 = (az + bz) * 0.5;
+      const inLeft = pointInPolygon([mx0 - tz * 0.05, mz0 + tx * 0.05], floorPoly);
+      const ix = inLeft ? -tz : tz;
+      const iz = inLeft ? tx : -tx;
+      const ox = -ix;
+      const oz = -iz;
+      const outHex = wallColor?.([ax, az], [bx, bz], ox, oz);
+      const inHex = wallColor?.([bx, bz], [ax, az], ix, iz);
+      const outCol = outHex != null ? new Color(outHex) : g;
+      const inCol = inHex != null ? new Color(inHex) : outCol;
+      const steps = Math.max(1, Math.ceil(len / 0.25));
+      for (let k = 0; k < steps; k++) {
+        const t0 = k / steps;
+        const t1 = (k + 1) / steps;
+        const px0 = ax + (bx - ax) * t0;
+        const pz0 = az + (bz - az) * t0;
+        const px1 = ax + (bx - ax) * t1;
+        const pz1 = az + (bz - az) * t1;
+        const mx = (px0 + px1) * 0.5;
+        const mz = (pz0 + pz1) * 0.5;
+        if (!pointInPolygon([mx, mz], roofPoly) && !pointInPolygon([mx, mz], roofPolyPad)) continue;
+        const y0 = heightAtXZ(px0, pz0);
+        const y1 = heightAtXZ(px1, pz1);
+        if (Math.min(y0, y1) <= foot + 0.02) continue;
+        fan([[px0, foot - yOff, pz0], [px1, foot - yOff, pz1], [px1, y1 - yOff, pz1], [px0, y0 - yOff, pz0]], outCol, walls);
+        if (wallThick > 0.01) {
+          const ix0 = px0 + ix * wallThick;
+          const iz0 = pz0 + iz * wallThick;
+          const ix1 = px1 + ix * wallThick;
+          const iz1 = pz1 + iz * wallThick;
+          const iy0 = Math.max(foot + 0.02, heightAtXZ(ix0, iz0));
+          const iy1 = Math.max(foot + 0.02, heightAtXZ(ix1, iz1));
+          fan([[ix1, foot - yOff, iz1], [ix0, foot - yOff, iz0], [ix0, iy0 - yOff, iz0], [ix1, iy1 - yOff, iz1]], inCol, walls);
+          fan([[px0, y0 - yOff, pz0], [px1, y1 - yOff, pz1], [ix1, iy1 - yOff, iz1], [ix0, iy0 - yOff, iz0]], outCol, walls);
+          fan([[px1, foot - yOff, pz1], [px0, foot - yOff, pz0], [ix0, foot - yOff, iz0], [ix1, foot - yOff, iz1]], outCol, walls);
+        }
+      }
+    }
   };
   // the roof planes as polygons in (u, v, height), the rim and the ridge lines; a flat roof is a slab
   let faces: Q[][] = [];
@@ -598,6 +663,63 @@ export function pushSection(
       faces = faces.flatMap((f) => (trim ? trim.faces(f) : [f]).flatMap((g) => cutUnder(g, cut.covers)));
     }
   }
+  // a free-shaped sloped roof (any shape): clip the roof faces to the custom polygon,
+  // and build walls below from the floor's outline (a continuation of the floor below)
+  if (s.points && s.points.length >= 3 && s.shape !== "flat" && s.shape !== "parapet") {
+    const ovAmt = Math.max(0, Math.min(ov.a, ov.b, ov.u0, ov.u1));
+    const poly = sectionPolygon(s, ovAmt);
+    const polyUV = poly.map(([x, z]) => sectionUV(s, x, z));
+    const tris = triangulate(polyUV);
+    const open = !!s.open;
+    const pane = new Color(GLASS);
+    const planeY = (f: Q[]) => {
+      const [u0, v0, y0] = f[0];
+      const [u1, v1, y1] = f[1];
+      const [u2, v2, y2] = f[2];
+      const du1 = u1 - u0, dv1 = v1 - v0, dy1 = y1 - y0;
+      const du2 = u2 - u0, dv2 = v2 - v0, dy2 = y2 - y0;
+      const nx = dv1 * dy2 - dy1 * dv2;
+      const ny = dy1 * du2 - du1 * dy2;
+      const nz = du1 * dv2 - dv1 * du2;
+      if (Math.abs(nz) < 1e-9) return () => y0;
+      return (u: number, v: number) => y0 - (nx * (u - u0) + ny * (v - v0)) / nz;
+    };
+    for (const f of faces) {
+      if (f.length < 3) continue;
+      const yAt = planeY(f);
+      const f2d = f.map(([u, v]): Vec2 => [u, v]);
+      for (const [i, j, k] of tris) {
+        const clipped = clipConvex(f2d, [polyUV[i], polyUV[j], polyUV[k]]);
+        if (clipped.length < 3) continue;
+        if (open) {
+          for (let m = 1; m + 1 < clipped.length; m++) {
+            const a = clipped[0], b = clipped[m], c = clipped[m + 1];
+            glass.tri(P(a[0], a[1], yAt(a[0], a[1])), P(b[0], b[1], yAt(b[0], b[1])), P(c[0], c[1], yAt(c[0], c[1])), pane);
+          }
+        } else {
+          fan(clipped.map(([u, v]) => P(u, v, yAt(u, v))), top);
+          fan(clipped.map(([u, v]) => P(u, v, yAt(u, v) - THICK)), under);
+        }
+      }
+    }
+    const geom = sectionGeometry(s, ov);
+    const heightAtXZ = (x: number, z: number) => {
+      const [u, v] = sectionUV(s, x, z);
+      return sectionHeightAt(geom, u, v) ?? pr.y(v);
+    };
+    for (let i = 0; i < poly.length; i++) {
+      const j = (i + 1) % poly.length;
+      const [ax, az] = poly[i];
+      const [bx, bz] = poly[j];
+      const yA = heightAtXZ(ax, az);
+      const yB = heightAtXZ(bx, bz);
+      if (!open) fan([[ax, yA - yOff, az], [bx, yB - yOff, bz], [bx, yB - THICK - yOff, bz], [ax, yA - THICK - yOff, az]], under);
+      lines.seg([ax, yA - yOff + 0.004, az], [bx, yB - yOff + 0.004, bz], RIDGE);
+    }
+    if (attic || open || !s.walls_from_floor || !floorPoly) return;
+    pushFloorWalls(poly, (x, z) => heightAtXZ(x, z) - THICK);
+    return;
+  }
   // a canopy has thin see-through panels; a closed roof its tiles with their thickness below
   const open = !!s.open;
   const pane = new Color(GLASS);
@@ -655,6 +777,16 @@ export function pushSection(
   // walls up under the roof, from the section's base: the gable ends (not under a hip) …
   const base = s.base;
   if (attic) return;
+  if (s.walls_from_floor && !open && floorPoly) {
+    const geom = sectionGeometry(s, ov);
+    const poly = [fr.at(U0, -oa), fr.at(U1, -oa), fr.at(U1, w + ob), fr.at(U0, w + ob)];
+    pushFloorWalls(poly, (x, z) => {
+      if (s.shape === "flat" || s.shape === "parapet") return s.eave_a;
+      const [u, v] = sectionUV(s, x, z);
+      return (sectionHeightAt(geom, u, v) ?? pr.y(v)) - THICK;
+    });
+    return;
+  }
   // the pieces of such a wall along a line (u, v) from its foot, [t0, t1, foot]: none at a joint with a section in
   // the same plane (#1184) – a gable or knee wall there would stand in the middle of the room below – and only above
   // a floor wall standing in its plane, so that wall's windows and doors show (#1185)
@@ -708,9 +840,14 @@ export function pushSection(
       }
     }
   } else if (s.eave_a > base + 0.02) {
-    // (each side facing away from the section: the right of its edge as listed, the edges going round)
-    for (const [ua, va, ub, vb, du, dv] of [[fr.u0, 0, fr.u1, 0, 0, -1], [fr.u1, 0, fr.u1, w, 1, 0], [fr.u1, w, fr.u0, w, 0, 1], [fr.u0, w, fr.u0, 0, -1, 0]])
-      fan([P(ua, va, base), P(ub, vb, base), P(ub, vb, s.eave_a), P(ua, va, s.eave_a)], g, walls, foldOut(du, dv));
+    if (s.points && s.points.length >= 3 && floorPoly) {
+      const poly = sectionPolygon(s, s.shape === "parapet" ? 0 : Math.max(0, Math.min(ov.a, ov.b, ov.u0, ov.u1)));
+      pushFloorWalls(poly, () => s.eave_a);
+    } else {
+      // (each side facing away from the section: the right of its edge as listed, the edges going round)
+      for (const [ua, va, ub, vb, du, dv] of [[fr.u0, 0, fr.u1, 0, 0, -1], [fr.u1, 0, fr.u1, w, 1, 0], [fr.u1, w, fr.u0, w, 0, 1], [fr.u0, w, fr.u0, 0, -1, 0]])
+        fan([P(ua, va, base), P(ub, vb, base), P(ub, vb, s.eave_a), P(ua, va, s.eave_a)], g, walls, foldOut(du, dv));
+    }
   }
 }
 

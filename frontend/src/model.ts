@@ -644,6 +644,8 @@ export interface RoofSection {
   locked?: boolean;
   /** A canopy (terrace roof, carport): posts and beams instead of walls, a see-through roof. */
   open?: boolean;
+  /** Project the walls of the floor below up to the underside of this roof instead of building gable/knee walls. */
+  walls_from_floor?: boolean;
   /**
    * Gable, hip and half-hip only: how the ridge ends at its u0 end (left, or the top of the plan for a ridge
    * up and down) and at its u1 end – null or missing = as the shape (#466).
