@@ -387,3 +387,43 @@ test("chimneys on the roof rise above it, in every shape", () => {
   for (let i = 1; i < withChimneys.length; i += 3) top1 = Math.max(top1, withChimneys[i]);
   assert.ok(top1 > top0, `chimneys above the ridge: ${top0} -> ${top1}`);
 });
+
+test("a free-shaped roof follows its own outline while walls below follow the floor outline when not open", () => {
+  const roofOutline: [number, number][] = [[0, 0], [8, 0], [8, 3], [4, 3], [4, 6], [0, 6]];
+  const b = emptyBuilding();
+  // floor below is a full 8x6 rectangle, while the roof has an L-shaped cutout
+  b.floors = [{ ...newFloor("eg", "EG", 0), rooms: [rect("a", 8, 6)] }];
+  b.settings.roof = {
+    type: "custom",
+    pitch: 20,
+    overhang: 0,
+    sections: [
+      {
+        id: "s",
+        x0: 0,
+        z0: 0,
+        x1: 8,
+        z1: 6,
+        points: roofOutline,
+        shape: "gable",
+        axis: "x",
+        eave_a: 2.5,
+        eave_b: 2.5,
+        pitch_a: 25,
+        pitch_b: 25,
+        base: 2.5,
+        walls_from_floor: true,
+      } as RoofSection,
+    ],
+  };
+  const closedRoof = buildRoof(b)[0];
+  assert.ok(closedRoof.solid.count > 0, "the gable roof and its walls are drawn");
+  const ys: number[] = [];
+  for (let i = 1; i < closedRoof.solid.p.length; i += 3) ys.push(closedRoof.solid.p[i]);
+  assert.ok(ys.some((y) => y > 2.5), "walls reach up under the gable slope");
+
+  b.settings.roof.sections![0].open = true;
+  const openRoof = buildRoof(b)[0];
+  assert.ok(openRoof.glass.count > 0, "open free-shaped roof draws glass panels");
+  assert.equal(openRoof.solid.count, 0, "open free-shaped roof builds no walls below");
+});

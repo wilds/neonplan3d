@@ -2025,6 +2025,26 @@ export class Fp3dEditor extends LitElement {
       }
       const corner = target.closest("[data-roof-corner]")?.getAttribute("data-roof-corner");
       const vertex = target.closest("[data-roof-vertex]")?.getAttribute("data-roof-vertex");
+      const mid = target.closest("[data-roof-mid]")?.getAttribute("data-roof-mid");
+      if (mid && this.isAdmin) {
+        const [id, idxStr] = mid.split(":");
+        const idx = Number(idxStr);
+        const sec = this._doc.settings.roof.sections?.find((x) => x.id === id);
+        if (sec?.points && idx < sec.points.length) {
+          const a = sec.points[idx];
+          const b = sec.points[(idx + 1) % sec.points.length];
+          const m: Vec2 = [round((a[0] + b[0]) / 2), round((a[1] + b[1]) / 2)];
+          const base = this._doc;
+          this.change((doc) => {
+            const s = doc.settings.roof.sections?.find((x) => x.id === id);
+            if (!s?.points) return;
+            s.points.splice(idx + 1, 0, m);
+            Object.assign(s, polygonBox(s.points));
+          }, undefined, false);
+          this.drag = { kind: "roofvertex", id, index: idx + 1, base, moved: false };
+          return;
+        }
+      }
       const body = target.closest("[data-roof]")?.getAttribute("data-roof");
       const marker = this._tool === "energy" ? target.closest("[data-energy-device]")?.getAttribute("data-energy-device") : null;
       if (marker) {
@@ -4188,7 +4208,7 @@ export class Fp3dEditor extends LitElement {
     const outline = floorOutline(floor.rooms, floor.walls ?? [], ext, int) ?? floorOutline(floor.rooms, floor.walls ?? [], ext, int, true);
     if (!outline) return;
     const points = outline.map(([x, z]) => [round(x), round(z)] as Vec2);
-    this.updateRoofSection({ shape: "flat", points, ...polygonBox(points) });
+    this.updateRoofSection({ points, ...polygonBox(points) });
   }
 
   /** A dormer on a side of the selected section, in its middle; then the dormer is selected. */
@@ -4255,7 +4275,7 @@ export class Fp3dEditor extends LitElement {
     return svg`<g class="fp3d-roof-layer">${sections.map((sec, i) => {
       const sel = sec.id === this._roofId;
       const fr = sectionFrame(sec);
-      const shape = sec.shape === "flat" && sec.points && sec.points.length >= 3 ? sec.points : null;
+      const shape = sec.points && sec.points.length >= 3 ? sec.points : null;
       // a dormer or cross gable shows as deep as it is drawn (its ridge meets the slope there)
       const parent = dormerParent(sections, sec);
       const dfr = parent ? sectionFrame(effectiveDormer(parent, sec)) : fr;
@@ -4275,10 +4295,14 @@ export class Fp3dEditor extends LitElement {
           <text x=${cx} y=${cy - 14}>${label}</text>
         </g>
         ${sel && this.isAdmin && !this.roofFixed(sec) && shape
-          ? shape.map((p, k) => {
+          ? svg`${shape.map((p, k) => {
+              const q = shape[(k + 1) % shape.length];
+              const [mx, my] = this.toScreen([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]);
+              return svg`<g class="fp3d-mid" data-roof-mid=${`${sec.id}:${k}`}><circle cx=${mx} cy=${my} r="14" class="fp3d-hit" /><circle cx=${mx} cy=${my} r="4.5" /></g>`;
+            })}${shape.map((p, k) => {
               const [x, y] = this.toScreen(p);
               return svg`<g class="fp3d-vertex" data-roof-vertex=${`${sec.id}:${k}`}><circle cx=${x} cy=${y} r="16" class="fp3d-hit" /><circle cx=${x} cy=${y} r="6" /></g>`;
-            })
+            })}`
           : nothing}
         ${sel && this.isAdmin && !this.roofFixed(sec) && !shape
           ? ([[0, 0], [1, 0], [1, 1], [0, 1]] as const).map(([kx, kz]) => {
@@ -5888,7 +5912,7 @@ export class Fp3dEditor extends LitElement {
             ${ROOF_SHAPES.map((shape) => html`<option value=${shape} ?selected=${sec.shape === shape}>${this.t(`roof_shape_${shape}` as I18nKey)}</option>`)}
           </select>
         </label>
-        ${flat
+        ${flat || sec.points
           ? nothing
           : html`<div class="fp3d-seg fp3d-dev-source">
               <button aria-pressed=${sec.axis === "x"} ?disabled=${!admin} @click=${() => set({ axis: "x" })}>${this.t("roof_axis_x")}</button>
@@ -5931,6 +5955,12 @@ export class Fp3dEditor extends LitElement {
           ><input type="checkbox" .checked=${!!sec.open} ?disabled=${!admin} @change=${(e: Event) => set({ open: (e.target as HTMLInputElement).checked })} />
           ${this.t("roof_open")}</label
         >
+        ${sec.open
+          ? nothing
+          : html`<label class="fp3d-check fp3d-wide" title=${this.t("roof_walls_from_floor_hint")}
+              ><input type="checkbox" .checked=${!!sec.walls_from_floor} ?disabled=${!admin} @change=${(e: Event) => set({ walls_from_floor: (e.target as HTMLInputElement).checked })} />
+              ${this.t("roof_walls_from_floor")}</label
+            >`}
         <div class="fp3d-form">
           ${flat
             ? num(this.t("roof_height"), sec.eave_a, (v) => set({ eave_a: v, eave_b: v }))
@@ -5965,20 +5995,28 @@ export class Fp3dEditor extends LitElement {
           ${num(this.t("roof_overhang"), sec.overhang ?? this._doc.settings.roof.overhang, (v) => set({ overhang: Math.min(2, v) }), 0.05, 0)}
           ${sec.points || sec.shape === "parapet" ? nothing : this.renderOverhangSides(sec, sideA, sideB)}
         </div>
-        ${flat && admin
+        ${admin
           ? html`<div class="fp3d-actions">
               <button class="fp3d-btn" title=${this.t("roof_outline_hint")} @click=${() => this.takeRoofOutline()}>${this.t("roof_outline")}</button>
-              ${sec.points ? html`<button class="fp3d-btn" @click=${() => set({ points: null })}>${this.t("roof_rect")}</button>` : nothing}
+              ${sec.points
+                ? html`<button class="fp3d-btn" @click=${() => set({ points: null })}>${this.t("roof_rect")}</button>`
+                : html`<button class="fp3d-btn" @click=${() => {
+                    const x0 = round(Math.min(sec.x0, sec.x1));
+                    const x1 = round(Math.max(sec.x0, sec.x1));
+                    const z0 = round(Math.min(sec.z0, sec.z1));
+                    const z1 = round(Math.max(sec.z0, sec.z1));
+                    set({ points: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]] });
+                  }}>${this.t("roof_polygon")}</button>`}
             </div>
             <p class="fp3d-sub">${this.t(sec.points ? "roof_points_hint" : "roof_outline_hint")}</p>`
           : nothing}
         <p class="fp3d-sub">${this.t("roof_ridge_height")}: ${this.m(ridgeHeight(sec), 2)} · ${this.t("roof_section_hint")}</p>
         ${admin
           ? html`<div class="fp3d-actions">
-              ${flat
+              ${flat || sec.points
                 ? nothing
                 : html`<button class="fp3d-btn" title=${this.t("roof_swap_hint")} @click=${() => set({ flip: !sec.flip })}>⇅ ${this.t("roof_swap")}</button>`}
-              ${!flat && !sec.dormer && !sec.open
+              ${!flat && !sec.dormer && !sec.open && !sec.points
                 ? html`<button class="fp3d-btn" title=${this.t("roof_dormer_hint")} @click=${() => this.addDormer("a")}>+ ${this.t("roof_dormer")} ${sideA}</button>
                   ${pent ? nothing : html`<button class="fp3d-btn" title=${this.t("roof_dormer_hint")} @click=${() => this.addDormer("b")}>+ ${this.t("roof_dormer")} ${sideB}</button>`}`
                 : nothing}
