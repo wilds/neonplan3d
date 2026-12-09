@@ -117,6 +117,7 @@ export class Floorplan3dPanel extends LitElement {
     _selFurniture: { state: true },
     _selDevice: { state: true },
     _floorStack: { state: true },
+    _glassWalls: { state: true },
     _roomNames: { state: true },
     _controlsRight: { state: true },
     _keepView: { state: true },
@@ -209,6 +210,7 @@ export class Floorplan3dPanel extends LitElement {
   private declare _selDevice: string | null;
   /** Floors below an opened floor, and whether room names show (both kept per device). */
   private declare _floorStack: FloorStack;
+  private declare _glassWalls: number;
   private declare _roomNames: boolean;
   private declare _controlsRight: boolean;
   private declare _keepView: boolean;
@@ -322,6 +324,8 @@ export class Floorplan3dPanel extends LitElement {
     this._selDevice = null;
     const stack = prefs.get("floor_stack");
     this._floorStack = stack === "stacked" || stack === "single" ? stack : "dim";
+    const glass = prefs.get("glass_walls");
+    this._glassWalls = glass !== null && /^\d{1,3}$/.test(glass) ? Math.min(100, Number(glass)) : 20;
     this._roomNames = prefs.get("room_names") !== "0";
     this._controlsRight = prefs.get("controls") === "right";
     this._keepView = prefs.get("keep_view") === "1";
@@ -1596,6 +1600,7 @@ export class Floorplan3dPanel extends LitElement {
           .zoomLate=${this._zoomLate}
           .zoomScope=${this._zoomScope}
           .clock=${this._clock}
+          .glassWalls=${this._glassWalls}
           .accent=${this._accent}
           ?furnish=${this._furnish && !tt}
           .selectedFurniture=${this._selFurniture}
@@ -1754,6 +1759,22 @@ export class Floorplan3dPanel extends LitElement {
                 <button aria-pressed=${this._keepRoof} title=${this.t("roof_keep_hint")} @click=${() => this.setKeepRoof(!this._keepRoof)}>${this.t("roof_keep")}</button>
               </div>`
             : nothing}
+          <label class="fp3d-seg fp3d-glass-pick" title=${this.t("glass_walls_hint")}
+            >${this.t("glass_walls")}
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              .value=${String(this._glassWalls)}
+              aria-label=${this.t("glass_walls")}
+              @input=${(e: Event) => {
+                const value = Number((e.target as HTMLInputElement).value);
+                this._glassWalls = value;
+                prefs.set("glass_walls", String(value));
+              }}
+            />
+          </label>
           ${b.floors.length > 1 && this._floorId
             ? html`<div class="fp3d-seg" role="group" aria-label=${this.t("card_floor_stack")}>
                 ${(["dim", "stacked", "single"] as FloorStack[]).map(
@@ -2461,6 +2482,17 @@ export class Floorplan3dPanel extends LitElement {
       }
       .fp3d-show-panel > .fp3d-seg {
         flex-wrap: wrap;
+      }
+      .fp3d-glass-pick {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 10px;
+        font-size: 13px;
+      }
+      .fp3d-glass-pick input {
+        width: 80px;
+        accent-color: var(--fp3d-accent, var(--nf-accent));
       }
       .fp3d-show-panel > .fp3d-chip {
         box-shadow: none;

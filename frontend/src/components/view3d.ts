@@ -321,6 +321,7 @@ export class Fp3dView3d extends LitElement {
     floorId: { attribute: false },
     roomId: { attribute: false },
     wallMode: { attribute: false },
+    glassWalls: { attribute: false },
     explode: { type: Boolean },
     keepRoof: { attribute: false },
     surroundings: { attribute: false },
@@ -469,6 +470,8 @@ export class Fp3dView3d extends LitElement {
   declare floorId: string | null;
   declare roomId: string | null;
   declare wallMode: WallMode;
+  /** How opaque the see-through walls are in % (null: the usual 20 %). */
+  declare glassWalls: number | null;
   declare explode: boolean;
   /** The roof stays while zooming in (no lift, no fade). */
   declare keepRoof: boolean;
@@ -842,6 +845,7 @@ export class Fp3dView3d extends LitElement {
     this.floorId = null;
     this.roomId = null;
     this.wallMode = "auto";
+    this.glassWalls = null;
     this.explode = true;
     this.keepRoof = false;
     this.surroundings = true;
@@ -1150,6 +1154,7 @@ export class Fp3dView3d extends LitElement {
         },
       });
       this.viewer.setWallMode(this.wallMode);
+      this.viewer.setGlassWalls((this.glassWalls ?? 20) / 100);
       this.viewer.setKeepView(this.keepView);
       this.viewer.setAngleLock(this.angleLock);
       this.viewer.setStyle(this.effectiveStyle());
@@ -1298,6 +1303,7 @@ export class Fp3dView3d extends LitElement {
     if (changed.has("floorId")) v.setFloor(this.floorId);
     if (changed.has("roomId") && (this.roomId || changed.get("roomId"))) v.selectRoom(this.roomId);
     if (changed.has("wallMode")) v.setWallMode(this.wallMode);
+    if (changed.has("glassWalls")) v.setGlassWalls((this.glassWalls ?? 20) / 100);
     if (changed.has("keepView")) v.setKeepView(this.keepView);
     if (changed.has("angleLock")) v.setAngleLock(this.angleLock);
     if (changed.has("explode")) v.setExplode(this.explode);

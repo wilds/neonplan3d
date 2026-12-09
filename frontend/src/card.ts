@@ -620,6 +620,7 @@ export class Floorplan3dCard extends LitElement {
               .voiceArea=${c?.voice_area?.trim() || roomArea}
               @open-extensions=${() => this.openDashboard("/neonplan3d?tab=extensions")}
               .scenes=${c?.scenes !== false}
+              .glassWalls=${typeof c?.glass_walls === "number" ? Math.min(100, Math.max(0, c.glass_walls)) : null}
               ?trail=${!!c?.motion_trail}
               .cameraWall=${this._cameraWall && !tt}
               @camera-wall-close=${() => (this._cameraWall = false)}

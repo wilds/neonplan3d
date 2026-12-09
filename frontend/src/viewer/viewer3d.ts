@@ -608,6 +608,8 @@ function measuredSlow(): boolean {
 export class FloorplanViewer {
   private readonly host: HTMLElement;
   private readonly options: ViewerOptions;
+  /** How opaque the glass walls are, shared by every floor's materials (0.2: faint glass). */
+  private readonly glassAlpha = { value: 0.2 };
   private renderer: WebGLRenderer;
   private readonly scene = new Scene();
   private readonly camera = new PerspectiveCamera(BASE_FOV, 1, 0.1, 400);
@@ -1140,6 +1142,14 @@ export class FloorplanViewer {
     this.wallMode = mode;
     // ceiling lamps would float above cut walls
     for (const fv of this.floors) this.buildLamps(fv);
+    this.invalidate();
+  }
+
+  /** How opaque the see-through walls are: 0 … 1 (0.2 is the usual faint glass). */
+  setGlassWalls(alpha: number): void {
+    const value = Math.min(1, Math.max(0, alpha));
+    if (value === this.glassAlpha.value) return;
+    this.glassAlpha.value = value;
     this.invalidate();
   }
 
@@ -3478,7 +3488,7 @@ export class FloorplanViewer {
           }
         : undefined;
       const geo = this.dual(() => buildFloorGeometry(withVehicles(floor, this.parked), b.settings.wall_exterior, b.settings.wall_interior, stairHoleParts(b.floors, floor), garden, roofUnder, floor.id === groundId ? around : null, roofRise));
-      const mask: FoldMasks = { standing: { value: 0xffff }, glass: { value: 0 } };
+      const mask: FoldMasks = { standing: { value: 0xffff }, glass: { value: 0 }, glassAlpha: this.glassAlpha };
       const materials = this.makeMaterials(mask);
       const group = new Group();
       const floorMesh = new Mesh(geo.floor, materials.floor);

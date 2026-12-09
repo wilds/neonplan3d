@@ -15,6 +15,8 @@ export interface FoldMask {
 export interface FoldMasks {
   standing: FoldMask;
   glass: FoldMask;
+  /** How opaque glass walls are (0 … 1, default 0.2); one object shared by every floor, so one setting changes them all. */
+  glassAlpha?: { value: number };
 }
 
 export type FoldRole = "plain" | "solid" | "glass";
@@ -23,6 +25,7 @@ export function makeFoldable<T extends Material>(material: T, masks: FoldMasks, 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uStanding = masks.standing;
     shader.uniforms.uGlass = masks.glass;
+    shader.uniforms.uGlassAlpha = masks.glassAlpha ?? { value: 0.2 };
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute float fold;\nuniform int uStanding;\nuniform int uGlass;").replace(
       "#include <project_vertex>",
       `#include <project_vertex>
@@ -44,13 +47,16 @@ export function makeFoldable<T extends Material>(material: T, masks: FoldMasks, 
       }`,
     );
     if (role === "glass") {
-      // dark walls become a faint cyan-tinted glass
-      shader.fragmentShader = shader.fragmentShader.replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-        diffuseColor.rgb = diffuseColor.rgb * 1.7 + vec3(0.015, 0.05, 0.075);
-        diffuseColor.a *= 0.2;`,
-      );
+      // dark walls become a faint cyan-tinted glass, as opaque as the setting says
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", "#include <common>\nuniform float uGlassAlpha;")
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+        float fp3dSolid = clamp((uGlassAlpha - 0.2) / 0.8, 0.0, 1.0);
+        diffuseColor.rgb = diffuseColor.rgb * mix(1.7, 1.0, fp3dSolid) + mix(vec3(0.015, 0.05, 0.075), vec3(0.0), fp3dSolid);
+        diffuseColor.a *= uGlassAlpha;`,
+        );
     }
   };
   material.customProgramCacheKey = () => `fp3d-fold-${role}`;
