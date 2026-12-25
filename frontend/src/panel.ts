@@ -2369,9 +2369,6 @@ export class Floorplan3dPanel extends LitElement {
       .fp3d-clean .fp3d-room-bar {
         bottom: 12px;
       }
-      .fp3d-room-open .fp3d-room-bar {
-        right: calc(14px + min(360px, calc(100% - 28px)) + 10px);
-      }
       /* phones and portrait tablets: panel as a sheet at the bottom, the switches step aside */
       @container fp3d ((max-width: 700px) or ((orientation: portrait) and (max-width: 1000px))) {
         .fp3d-room-open .fp3d-room-bar {

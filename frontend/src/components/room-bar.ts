@@ -209,7 +209,6 @@ export class Fp3dRoomBar extends LitElement {
         border-radius: 14px;
         border: 1px solid var(--fp3d-line);
         background: var(--fp3d-chrome-solid);
-        box-shadow: var(--fp3d-shadow);
         color: var(--fp3d-text);
         cursor: pointer;
         user-select: none;
