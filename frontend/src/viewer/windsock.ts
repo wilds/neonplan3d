@@ -118,12 +118,13 @@ export class Windsock {
 
     // Segment droop & progressive lift:
     // When w = 0, all segments hang straight down (-Math.PI * 0.49, ~88°) limp alongside the pole.
-    // As wind increases, segments progressively lift and straighten out to horizontal (0 rad).
-    const liftThresholds = [0.0, 0.12, 0.28, 0.48, 0.68];
+    // Standard 5-band windsock: each band lifts over a 5 km/h step (w is normalized to 60 km/h),
+    // reaching full horizontal extension at 25 km/h.
+    const bandStep = 5 / 60;
     const targetAbsAngles: number[] = [];
 
     for (let i = 0; i < 5; i++) {
-      const lift = Math.min(1, Math.max(0, (w - liftThresholds[i]) / (1.0 - liftThresholds[i])));
+      const lift = Math.min(1, Math.max(0, (w - i * bandStep) / bandStep));
       // Target pitch from vertical hang (-PI * 0.49) to horizontal (0)
       const absAngle = -Math.PI * 0.49 * (1 - Math.pow(lift, 0.75));
       targetAbsAngles.push(absAngle);
