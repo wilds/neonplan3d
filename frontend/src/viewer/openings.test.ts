@@ -105,7 +105,7 @@ test("an opening colours its own parts instead of the style's; a sash follows th
   assert.equal(follows.sash.getHex(), 0x3f6b2f);
   const plain = openingColors(info("p", 1, 1.2, 0.9, 2.2).opening);
   assert.notEqual(plain.frame.getHex(), 0x3f6b2f);
-  assert.equal(plain.blind.getHex(), 0xffffff);
+  assert.equal(plain.blind.getHex(), 0x1a2742);
   // a door colours its leaves and, if it wants, its frame
   const door = openingColors({ ...info("d", 1, 1.0, 0, 2.1, { type: "door" } as Partial<Opening>).opening, door_color: "#7a3b2f", door_frame_color: "#101010" });
   assert.equal(door.leaf.getHex(), 0x7a3b2f);

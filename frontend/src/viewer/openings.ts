@@ -60,7 +60,7 @@ export function openingColors(o: Opening): OpeningColors {
     sill: new Color(sill ?? OP.SILL),
     sillTop: sill !== null ? shade(sill, TOP_LIGHT) : frameTopC,
     blindBox: blind !== null ? shade(blind, 0.8) : new Color(OP.BLIND_BOX),
-    blind: new Color(blind ?? 0xffffff),
+    blind: new Color(blind ?? 0x1a2742),
     glass: hexColor(o.glass_color) !== null ? new Color(o.glass_color as string) : (OP.GLASS as Color),
     doorFrame: df,
     doorFrameTop: dfTop,

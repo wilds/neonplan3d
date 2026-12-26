@@ -7544,11 +7544,14 @@ function makeBlindTexture(): CanvasTexture {
   canvas.width = 8;
   canvas.height = 32;
   const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#1a2742";
+  // Neutral white base so vertexColors preserve the user-defined blind_color
+  ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, 8, 32);
-  ctx.fillStyle = "#223556";
+  // Subtle slat shading
+  ctx.fillStyle = "#ebebeb";
   ctx.fillRect(0, 4, 8, 14);
-  ctx.fillStyle = "rgba(55,224,255,0.45)";
+  // Thin slat gap
+  ctx.fillStyle = "rgba(204,204,204,0.45)";
   ctx.fillRect(0, 29, 8, 2);
   const tex = new CanvasTexture(canvas);
   tex.wrapS = RepeatWrapping;
